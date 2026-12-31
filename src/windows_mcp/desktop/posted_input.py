@@ -189,6 +189,16 @@ def title_bar_part_at(handle: int, x: int, y: int) -> int | None:
 
 def _control_at(handle: int, place: tuple[int, int]) -> int:
     """Return the innermost child window at a place on the screen, or *handle* itself."""
+    # The web view of an Avalonia program is inside a transparent window, which is skipped below.
+    # It belongs to another process, unlike the transparent parts of a menu.
+    front = win32gui.WindowFromPoint(place)
+    if (
+        front
+        and win32gui.GetAncestor(front, win32con.GA_ROOT) == handle
+        and win32process.GetWindowThreadProcessId(front)[1]
+        != win32process.GetWindowThreadProcessId(handle)[1]
+    ):
+        return front
     skip = win32con.CWP_SKIPINVISIBLE | win32con.CWP_SKIPDISABLED | win32con.CWP_SKIPTRANSPARENT
     while True:
         child = win32gui.ChildWindowFromPointEx(
@@ -197,6 +207,35 @@ def _control_at(handle: int, place: tuple[int, int]) -> int:
         if not child or child == handle:
             return handle
         handle = child
+
+
+#: The window that the pointer was last sent to (experiment, see hesk_dll.py).
+_pointed_at = 0
+
+
+def _point_at(control: int) -> None:
+    """Tell the window that had the pointer that it has left, when it goes to another one.
+
+    The DLL drops this message when Windows sends it, with a wParam of 0, but not with another.
+    """
+    global _pointed_at
+    if _pointed_at not in (0, control) and win32gui.IsWindow(_pointed_at):
+        _post(_pointed_at, win32con.WM_MOUSELEAVE, 1, 0)
+    _pointed_at = control
+
+
+def leave() -> bool:
+    """Tell the window that has the pointer that it has left, which closes a tooltip.
+
+    Returns whether there was such a window.
+    """
+    global _pointed_at
+    window, _pointed_at = _pointed_at, 0
+    if not window or not win32gui.IsWindow(window):
+        return False
+    _post(window, win32con.WM_MOUSELEAVE, 1, 0)
+    settle(window)
+    return True
 
 
 def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
@@ -211,6 +250,7 @@ def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
     # because the real pointer is elsewhere, and may then drop the click.
     settle(handle)  # The state of the keys has to change after what was posted before.
     with _only_held(handle, (), messages=1 + 2 * clicks):
+        _point_at(control)
         _post(control, win32con.WM_MOUSEMOVE, 0, inside)
         for index in range(clicks):
             _post(control, second if index % 2 else down, held, inside)

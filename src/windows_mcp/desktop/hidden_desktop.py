@@ -15,7 +15,7 @@ import win32gui
 from PIL import Image
 
 import windows_mcp.uia as uia
-from windows_mcp.desktop import posted_input, window_capture
+from windows_mcp.desktop import hesk_dll, posted_input, window_capture
 from windows_mcp.desktop import window_list as win32_windows
 from windows_mcp.desktop.service import _EXTENDED_VKS, _MODIFIER_VKS, Desktop, _shortcut_to_vks
 from windows_mcp.desktop.views import Status
@@ -69,6 +69,7 @@ class HiddenDesktop(Desktop):
         super().__init__()
         self._target: WindowInfo | None = None
         self._menus: list[WindowInfo] = []
+        self._dll = hesk_dll.from_environment()  # Experiment, see hesk_dll.py.
         try:
             # Before it changes a control, UI Automation gives it the focus. That fails on a desktop
             # that is not shown, but only after two seconds.
@@ -77,6 +78,8 @@ class HiddenDesktop(Desktop):
             logger.debug("UI Automation keeps setting the focus", exc_info=True)
 
     def _list_windows(self) -> list[WindowInfo]:
+        if self._dll:
+            self._dll.load()
         # Nothing covers a window for input that is sent to the window itself.
         return [replace(window, visible_percent=100) for window in super()._list_windows()]
 
@@ -161,6 +164,11 @@ class HiddenDesktop(Desktop):
 
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         x, y = loc
+        if self._dll and self._menus and posted_input.leave():
+            # On its way, a real pointer leaves the control, and its tooltip closes. Otherwise the
+            # tooltip would get the click instead of what it covers.
+            sleep(0.1)
+            self.select_window(self._selected().handle)
         window = self._window_at(x, y)
         part = posted_input.title_bar_part_at(window, x, y)
         if part is not None:
@@ -202,7 +210,7 @@ class HiddenDesktop(Desktop):
 
     def shortcut(self, shortcut: str) -> None:
         *held, key = _shortcut_to_vks(shortcut)
-        if _uses_clipboard(key, held):
+        if _uses_clipboard(key, held) and not self._has_own_clipboard():
             raise ValueError(
                 f"{shortcut} would use the clipboard, which a hidden desktop shares with the user. "
                 "Nothing was pressed. Type enters text without the clipboard."
@@ -213,6 +221,15 @@ class HiddenDesktop(Desktop):
                 "Nothing was pressed."
             )
         self._press(key, held)
+
+    def _has_own_clipboard(self) -> bool:
+        """Whether the program that gets the keys has proven to use another clipboard."""
+        if self._dll is None:
+            return False
+        window = self._selected().handle
+        return all(
+            self._dll.has_own_clipboard(it) for it in {window, posted_input.focused_window(window)}
+        )
 
     def _press(self, key: int, held: list[int]) -> None:
         window = self._selected().handle
