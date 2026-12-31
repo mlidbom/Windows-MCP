@@ -314,19 +314,34 @@ class TestInput:
 
         window.wait_for("menu item chosen", after=before)
 
-    def test_click_and_scroll_reach_a_page_of_another_process(
-        self, use: Callable, window: RunningWindow, tmp_path: Path
-    ) -> None:
+    @pytest.fixture
+    def page(self, window: RunningWindow, tmp_path: Path) -> Iterator[RunningWindow]:
+        """A window of another process inside this one, as a web view is."""
         container = on_desktop(lambda: win32gui.GetDlgItem(window.handle, window_program.PAGE))
         page = RunningWindow(tmp_path / "page.log", str(container))
-        try:
-            use("Click", loc=place_of(window, window_program.PAGE))
-            page.wait_for("page clicked")
+        yield page
+        page.close()
 
-            use("Scroll", loc=place_of(window, window_program.PAGE))
-            page.wait_for("page scrolled")
-        finally:
-            page.close()
+    def test_click_and_scroll_reach_a_page_of_another_process(
+        self, use: Callable, window: RunningWindow, page: RunningWindow
+    ) -> None:
+        use("Click", loc=place_of(window, window_program.PAGE))
+        page.wait_for("page clicked")
+
+        use("Scroll", loc=place_of(window, window_program.PAGE))
+        page.wait_for("page scrolled")
+
+    def test_the_pointer_stays_until_it_goes_elsewhere(
+        self, use: Callable, window: RunningWindow, page: RunningWindow
+    ) -> None:
+        use("Click", loc=place_of(window, window_program.PAGE), clicks=0)
+        page.wait_for("pointer over page")
+        time.sleep(0.3)
+        assert page.events()[-1] == ["pointer over page"]
+
+        use("Click", loc=background_of(window))
+
+        page.wait_for("pointer left page")
 
     def test_click_on_the_close_button(self, use: Callable, window: RunningWindow) -> None:
         before = len(window.events())
@@ -764,6 +779,7 @@ class TestWithoutAnActiveWindow:
         listed = [WindowInfo(**{**shared, **window}) for window in windows]
         desktop = hidden_desktop.HiddenDesktop.__new__(hidden_desktop.HiddenDesktop)
         desktop._thread = 7
+        desktop._in_program = MagicMock()
         desktop._target = desktop._main = listed[-1]
         desktop._list_windows = lambda: listed
         return desktop

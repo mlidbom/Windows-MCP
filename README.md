@@ -1145,6 +1145,10 @@ someone works at the computer. This is not one of the virtual desktops of Task V
   tools do not wait for control of the desktop, see [Desktop control](#desktop-control).
 - Clicks and keys are posted to the window as messages, because Windows gives real input only to the desktop that is
   shown. Programs that ask for the real mouse or keyboard, such as those made with WPF, do not notice them.
+- To see a tooltip, or anything else that appears only under the pointer, use `Click` with `clicks=0`. The pointer stays
+  there until the next click, also for the next `Snapshot`. For that, a small DLL of Windows-MCP is loaded into the
+  programs that have a window on the desktop
+  ([source](src/windows_mcp/desktop/_in_program.c)). It does not work in 32-bit and ARM64 programs.
 - Copy, cut and paste keys are refused, because all desktops share one clipboard. `Type` does not use it there.
 - Open a submenu with the right arrow key. One that a click opens can close again at once.
 - The desktop must exist, and whoever starts the program there keeps it open. A server of its own runs on it from the first call

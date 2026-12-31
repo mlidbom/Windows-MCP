@@ -3,7 +3,8 @@
 Usage: hidden_desktop_window.py <log file> [<window>]
 
 It writes what happens to it to the log file, one JSON list per line. With <window>, it is a page
-that fills that window of another process, as a web view does.
+that fills that window of another process, as a web view does. While the pointer is over the page, it
+shows a tooltip, which covers the button of the main window.
 """
 
 import ctypes
@@ -11,6 +12,7 @@ import json
 import os
 import sys
 import time
+from ctypes import wintypes
 
 import win32api
 import win32con
@@ -219,12 +221,36 @@ class TestWindow:
         return win32api.LOWORD(lparam), win32api.HIWORD(lparam)
 
 
+class _TrackMouseEvent(ctypes.Structure):
+    _fields_ = [
+        ("size", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("window", wintypes.HWND),
+        ("hover_time", wintypes.DWORD),
+    ]
+
+
 def show_page(container: int) -> int:
     """Fill a window of another process with one of this process."""
+    tooltip = 0
 
     def handle(window: int, message: int, wparam: int, lparam: int) -> int:
         if message in (win32con.WM_LBUTTONUP, win32con.WM_MOUSEWHEEL):
             record("page clicked" if message == win32con.WM_LBUTTONUP else "page scrolled")
+            return 0
+        if message == win32con.WM_LBUTTONDOWN and window == tooltip:
+            record("tooltip clicked")
+        if message == win32con.WM_MOUSEMOVE and window != tooltip:
+            if not win32gui.IsWindowVisible(tooltip):
+                win32gui.ShowWindow(tooltip, win32con.SW_SHOWNOACTIVATE)
+                record("pointer over page")
+            # Windows says when the pointer leaves only to a window that has asked for it.
+            wanted = _TrackMouseEvent(ctypes.sizeof(_TrackMouseEvent), win32con.TME_LEAVE, window)
+            ctypes.windll.user32.TrackMouseEvent(ctypes.byref(wanted))
+            return 0
+        if message == win32con.WM_MOUSELEAVE:
+            win32gui.ShowWindow(tooltip, win32con.SW_HIDE)
+            record("pointer left page")
             return 0
         return win32gui.DefWindowProc(window, message, wparam, lparam)
 
@@ -233,6 +259,19 @@ def show_page(container: int) -> int:
     window_class.lpfnWndProc = handle
     win32gui.RegisterClass(window_class)
     _, _, width, height = win32gui.GetClientRect(container)
+    main = win32gui.GetAncestor(container, win32con.GA_ROOT)
+    left, top, _, _ = win32gui.GetWindowRect(main)
+    tooltip = win32gui.CreateWindowEx(
+        win32con.WS_EX_TOOLWINDOW | win32con.WS_EX_NOACTIVATE,
+        window_class.lpszClassName,
+        "",
+        win32con.WS_POPUP,
+        *(left, top + 30, 200, 80),
+        main,
+        0,
+        0,
+        None,
+    )
     style = win32con.WS_CHILD | win32con.WS_VISIBLE
     return win32gui.CreateWindowEx(
         0, window_class.lpszClassName, "", style, 0, 0, width, height, container, 0, 0, None

@@ -18,6 +18,7 @@ from PIL import Image
 import windows_mcp.uia as uia
 from windows_mcp.desktop import posted_input, window_capture
 from windows_mcp.desktop import window_list as win32_windows
+from windows_mcp.desktop.in_program import InProgram
 from windows_mcp.desktop.service import _EXTENDED_VKS, _MODIFIER_VKS, Desktop, _shortcut_to_vks
 from windows_mcp.desktop.views import DesktopState, Status
 from windows_mcp.desktop.window_list import _MENU_CLASSES, WindowInfo
@@ -87,6 +88,7 @@ class HiddenDesktop(Desktop):
         #: What find_windows() made of the name. The input can go to another window of the program.
         self._main: WindowInfo | None = None
         self._thread = 0
+        self._in_program = InProgram()
         self._menus: list[WindowInfo] = []
         try:
             # Before it changes a control, UI Automation gives it the focus. That fails on a desktop
@@ -120,6 +122,7 @@ class HiddenDesktop(Desktop):
         Raises:
             ValueError: If there is no such window or it takes no input now. The message says why.
         """
+        self._in_program.load()
         windows = self._list_windows()
         matches = win32_windows.find_windows(window, windows)
         if not matches:
@@ -259,6 +262,7 @@ class HiddenDesktop(Desktop):
             logger.info("No other window was activated", exc_info=True)
 
     def _get_window_state(self, target: int | str, **options: Any) -> DesktopState:
+        self._in_program.load()
         if matches := win32_windows.find_windows(target, self._list_windows()):
             self._thread = posted_input.thread_of(matches[0].handle)
             self._keep_one_active()

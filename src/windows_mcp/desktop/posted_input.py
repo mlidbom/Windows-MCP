@@ -23,6 +23,7 @@ __all__ = [
     "bring_to_front",
     "click",
     "focused_window",
+    "leave",
     "press",
     "scroll",
     "settle",
@@ -215,6 +216,33 @@ def _control_at(handle: int, place: tuple[int, int]) -> int:
         handle = child
 
 
+#: The window that the pointer was last moved to.
+_pointed_at = 0
+
+
+def _point_at(control: int) -> bool:
+    """Tell the window that had the pointer that it has left, if *control* is another one.
+
+    Windows sends this with 0, and the DLL in the program drops that (see in_program.py), so the
+    pointer stays until it goes elsewhere. Returns whether a window was told.
+    """
+    global _pointed_at
+    before, _pointed_at = _pointed_at, control
+    if before in (0, control) or not win32gui.IsWindow(before):
+        return False
+    _post(before, win32con.WM_MOUSELEAVE, 1, 0)
+    return True
+
+
+def leave() -> bool:
+    """Move the pointer away from all windows. Returns whether one had it."""
+    before = _pointed_at
+    if not _point_at(0):
+        return False
+    settle(before)
+    return True
+
+
 def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
     """Click what a top-level window has at a screen position. No clicks only moves there."""
     down, up, second, held = _BUTTONS[button]
@@ -224,9 +252,11 @@ def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
     if not win32gui.GetClassLong(control, win32con.GCL_STYLE) & win32con.CS_DBLCLKS:
         second = down  # Windows sends the message for a second click only to those that want it.
     # Without a pause: a window that asks to be told when the pointer leaves is told so at once,
-    # because the real pointer is elsewhere, and may then drop the click.
+    # because the real pointer is elsewhere, and may then drop the click. That is so in a program
+    # that the DLL could not be loaded into (see in_program.py).
     settle(handle)  # The state of the keys has to change after what was posted before.
     with _only_held(handle, (), messages=1 + 2 * clicks):
+        _point_at(control)
         _post(control, win32con.WM_MOUSEMOVE, 0, inside)
         for index in range(clicks):
             _post(control, second if index % 2 else down, held, inside)

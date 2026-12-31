@@ -71,6 +71,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "windows_mcp.language" = ["*.json"]
+"windows_mcp.desktop" = ["_in_program.dll"]
 "windows_mcp" = ["skills/README.md", "skills/*/SKILL.md", "skills/*/references/*.md"]
 
 [tool.ruff]
