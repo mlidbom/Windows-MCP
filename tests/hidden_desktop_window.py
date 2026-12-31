@@ -21,6 +21,7 @@ import win32gui
 BUTTON, FIELD, LIST, NOTES, CHOICE, PAGE = 101, 102, 103, 104, 105, 106
 MENU_ITEM, DIALOG_BUTTON = 201, 301
 TITLE = "Hidden desktop test window"
+TEXT = "200 rows"
 #: Set to that of Windows Forms to be taken for such a program.
 CLASS_PREFIX_ENV = "HIDDEN_DESKTOP_TEST_CLASS_PREFIX"
 CLASS_PREFIX = os.environ.get(CLASS_PREFIX_ENV, "")
@@ -53,6 +54,7 @@ class TestWindow:
             "LISTBOX", "Rows", LIST, (20, 190, 200, 200), win32con.WS_VSCROLL | win32con.LBS_NOTIFY
         )
         self._child("COMBOBOX", "", CHOICE, (240, 190, 160, 200), win32con.CBS_DROPDOWNLIST)
+        self._child("STATIC", TEXT, 0, (240, 330, 180, 20))
         # Avalonia puts a web view inside such a window.
         self._child("STATIC", "", PAGE, (430, 20, 60, 60), extended=win32con.WS_EX_TRANSPARENT)
         for row in range(LIST_ROWS):

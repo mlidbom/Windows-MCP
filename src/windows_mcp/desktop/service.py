@@ -3143,7 +3143,8 @@ class Desktop:
         # Draw annotations sequentially: PIL ImageDraw is not thread-safe and
         # drawing is GIL-bound, so parallel execution adds risk without speed.
         for i, node in enumerate(nodes):
-            draw_annotation(i, node)
+            if node.control_type != "Text":  # Their boxes would hide the picture.
+                draw_annotation(i, node)
 
         # Draw cursor highlight if pos provided
         if cursor_pos:

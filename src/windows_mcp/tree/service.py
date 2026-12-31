@@ -103,6 +103,10 @@ if TYPE_CHECKING:
     from windows_mcp.desktop.service import Desktop
 
 class Tree:
+    # Also list the plain texts of windows, for a caller that checks what a program shows. What is
+    # scrolled out of sight is left out then: Avalonia does not report it as off-screen.
+    lists_texts:bool=False
+
     def __init__(self,desktop:'Desktop'):
         self.desktop=weakref.proxy(desktop)
         self.screen_size=desktop.get_screen_size()
@@ -1017,6 +1021,14 @@ class Tree:
                                      ),
                                  ))
 
+            if (self.lists_texts and control_type_name == "TextControl" and is_visible and not is_browser
+                    and not is_chromium and current_semantic_node is not None):
+                text = node.CachedName.strip()
+                box = self.iou_bounding_box(window_bounding_box, element_bounding_box)
+                if (text and box.width > 0 and box.height > 0
+                        and all(text != owner.CachedName.strip() for owner in text_owners)):
+                    self._texts.append((current_semantic_node, len(current_semantic_node.children), text, box))
+
             # Semantic tree: promote named structural containers to tree nodes
             semantic_parent = current_semantic_node
             if (current_semantic_node is not None and not is_dom and not is_offscreen
@@ -1049,6 +1061,12 @@ class Tree:
                     # Chromium has no elements for the text in most controls. What a field or a
                     # disabled button says is in no name that is listed.
                     page_text.add(node, text_owners, current_semantic_node)
+            elif is_interactive:
+                text_owners = (*text_owners, node)
+
+            if self.lists_texts and not is_browser and node.GetCachedPattern(PatternId.ScrollPattern, True):
+                shown = self.iou_bounding_box(window_bounding_box, element_bounding_box)
+                window_bounding_box = Rect(shown.left, shown.top, shown.right, shown.bottom)
 
             # Recursively traverse the tree the right to left for normal apps and for DOM traverse from left to right
             for child in (children if is_dom else reversed(children)):
@@ -1164,6 +1182,25 @@ class Tree:
             case _:
                 return window_name
 
+    def _append_texts(self, window_name:str, target_nodes:list[TreeElementNode]) -> None:
+        """List the texts that the walk passed, after all controls: those count more at the limit.
+
+        The walk goes through a window from its end. Here the first text comes first, so that those
+        at the top are listed if there are too many.
+        """
+        for parent, index, text, box in reversed(self._texts):
+            if not self.element_budget.try_consume():
+                break
+            element = TreeElementNode(name=text, control_type='Text', bounding_box=box, center=box.get_center(), window_name=window_name)
+            target_nodes.append(element)
+            node = SemanticNode(control_type='Text', element_type='interactive', name=text, window_name=window_name, center=element.center, bounding_box=box, element=element)
+            if parent.element_type == 'structural' and parent.name == text:
+                # For example the cell of a table, which is named after its text.
+                node.children = parent.children
+                parent.__dict__.update(node.__dict__)
+            else:
+                parent.children.insert(index, node)
+
     def _children_cache_request(self, is_chromium:bool) -> Any:
         """The request for the children of the elements in a window."""
         request = CacheRequestFactory.create_tree_traversal_cache()
@@ -1208,7 +1245,10 @@ class Tree:
             is_chromium = is_chromium_window(node)
             children_cache_req = self._children_cache_request(is_chromium)
             self._pages = set()
+            self._texts:list[tuple[SemanticNode,int,str,BoundingBox]] = []
             self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent, is_chromium=is_chromium)
+
+            self._append_texts(window_name, interactive_nodes)
 
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
             # above finds no DOM content. If this is a browser window and UIA gave us no

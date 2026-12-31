@@ -211,6 +211,8 @@ def _format_semantic_node(node: SemanticNode, label: int | None = None) -> str:
         action = _action_for(ctrl)
         meta = _node_meta_str(node.metadata) if node.element_type == "interactive" else _scroll_meta_str(node.metadata)
         label_str = f"[#{label}] " if label is not None else ""
+        if ctrl == "text":
+            return f'{label_str}{coords} {ctrl} "{name}"'
         return f'{label_str}{coords} {ctrl} "{name}"  [action: {action}]{meta}'
     return f'{ctrl} "{name}"'
 

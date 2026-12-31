@@ -148,6 +148,7 @@ def test_snapshot_shows_the_window_and_its_controls(server: Server, window: Runn
     assert succeeded, text
     assert window_program.TITLE in text
     assert re.search(r'button "Press me"', text)
+    assert re.search(rf'#\d+\] \(\d+,\d+\) text "{window_program.TEXT}"', text)
     assert len(server.images) == 1
 
 

@@ -91,6 +91,7 @@ class HiddenDesktop(Desktop):
         self._main: WindowInfo | None = None
         self._thread = 0
         self._in_program = InProgram()
+        self.tree.lists_texts = True
         self._menus: list[WindowInfo] = []
         try:
             # Before it changes a control, UI Automation gives it the focus. That fails on a desktop
