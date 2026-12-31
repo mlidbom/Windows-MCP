@@ -167,6 +167,7 @@ class Tree:
 
     def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False,max_tree_elements:int|None=None,deadline:float|None=None)->TreeState:
         self._in_other_windows = self._hiding_windows = frozenset()
+        self._out_of_sight:list[str] = []
         # Reset DOM state to prevent leaks and stale data
         self.dom = None
         self.dom_bounding_box = None
@@ -285,6 +286,7 @@ class Tree:
             element_limit=self.element_budget.limit,
             timed_out=self.element_budget.timed_out,
             timed_out_window=self.element_budget.timed_out_window,
+            out_of_sight=self._out_of_sight,
             failed_handles=list(dict.fromkeys(failed_handles)),
         )
 
@@ -447,6 +449,7 @@ class Tree:
                 continue
             center = bounding_box.get_center()
             if self._is_covered(center):
+                self._out_of_sight.append(word)
                 continue
             word_node = TreeElementNode(**{
                 'name':word,
@@ -980,7 +983,10 @@ class Tree:
                                 if not name and not is_browser:
                                     name = self._name_for_unnamed(node, control_type_name)
                                 # An open menu or tooltip of Avalonia is in the tree of its owner too.
-                                if name and runtime_id not in self._in_other_windows and not self._is_covered(center):
+                                covered = self._is_covered(center)
+                                if covered:
+                                    self._out_of_sight.append(name)
+                                elif name and runtime_id not in self._in_other_windows:
                                     if self.lists_texts:
                                         self._in_this_window.add(runtime_id)
                                     tree_node=TreeElementNode(**{
@@ -1043,8 +1049,9 @@ class Tree:
                     and not is_chromium and current_semantic_node is not None):
                 text = node.CachedName.strip()
                 box = self.iou_bounding_box(window_bounding_box, element_bounding_box)
-                if (text and box.width > 0 and box.height > 0 and runtime_id not in self._in_other_windows
-                        and not self._is_covered(box.get_center())
+                if box.width <= 0 or box.height <= 0 or self._is_covered(box.get_center()):
+                    self._out_of_sight.append(text)
+                elif (text and runtime_id not in self._in_other_windows
                         and all(text != owner.CachedName.strip() for owner in text_owners)):
                     self._in_this_window.add(runtime_id)
                     self._texts.append((current_semantic_node, len(current_semantic_node.children), text, box))

@@ -223,6 +223,8 @@ def _matches_wait_condition(
         for source in _iter_text_sources(desktop_state, window_name):
             if _text_matches(source, text):
                 return False, f"text {text!r} was still there"
+        if any(_text_matches(source, text) for source in tree_state.out_of_sight):
+            return False, f"text {text!r} was still there, but covered or scrolled out of sight"
         return True, f"text {text!r} was gone"
 
     if condition == "active_window":

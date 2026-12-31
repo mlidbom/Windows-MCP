@@ -3519,6 +3519,7 @@ class Desktop:
             element_limit=tree_state.element_limit,
             timed_out=tree_state.timed_out,
             timed_out_window=tree_state.timed_out_window,
+            out_of_sight=list(tree_state.out_of_sight),
             failed_handles=list(tree_state.failed_handles),
             failed_windows=dict(tree_state.failed_windows),
             covered_windows=dict(tree_state.covered_windows),

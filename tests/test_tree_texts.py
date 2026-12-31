@@ -87,6 +87,7 @@ def test_what_is_scrolled_out_of_sight_is_left_out(
     tree_state = _capture(monkeypatch, viewer, _text("beside it", 400))
 
     assert pages._listed(tree_state) == [("Text", "in sight"), ("Text", "beside it")]
+    assert tree_state.out_of_sight == ["above"]
 
 
 def test_controls_and_the_first_texts_count_more_at_the_limit(

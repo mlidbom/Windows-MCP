@@ -272,6 +272,8 @@ class TreeState:
     timed_out: bool = False
     timed_out_window: str = ""
     failed_handles: list[int] = field(default_factory=list)
+    # On a hidden desktop: what is scrolled away or covered, and left out for that reason.
+    out_of_sight: list[str] = field(default_factory=list)
     failed_windows: dict[int, str] = field(default_factory=dict)
     covered_windows: dict[int, str] = field(default_factory=dict)
     background_browsers: dict[int, str] = field(default_factory=dict)

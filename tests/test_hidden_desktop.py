@@ -679,6 +679,15 @@ class TestInput:
             not in server.call("Snapshot", desktop=DESKTOP, window=window.handle)[1]
         )
         assert f"is covered by '{window_program.PALETTE}'" in text
+        waited = server.call(
+            "WaitFor",
+            desktop=DESKTOP,
+            window=window.handle,
+            condition="text_gone",
+            text="Press me",
+            timeout=0.3,
+        )[1]
+        assert "was still there, but covered or scrolled out of sight" in waited
         assert f"window={palette}" in text
         assert window.events()[before:] == []
 
