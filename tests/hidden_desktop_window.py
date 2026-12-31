@@ -32,7 +32,8 @@ class TestWindow:
             "Main", TITLE, win32con.WS_OVERLAPPEDWINDOW, 0, (150, 150, 520, 460)
         )
         self._child("BUTTON", "Press me", BUTTON, (20, 20, 160, 36))
-        self.field = self._child("EDIT", "", FIELD, (20, 70, 400, 28), win32con.WS_BORDER)
+        single_line = win32con.WS_BORDER | win32con.ES_AUTOHSCROLL
+        self.field = self._child("EDIT", "", FIELD, (20, 70, 400, 28), single_line)
         multiline = win32con.WS_BORDER | win32con.ES_MULTILINE | win32con.ES_WANTRETURN
         self.notes = self._child("EDIT", "", NOTES, (20, 110, 400, 60), multiline)
         self.list = self._child(
@@ -69,7 +70,7 @@ class TestWindow:
             self.menu = self._create("Menu", "", style, extended, (x, y, 200, 50))
             self._child("BUTTON", "Menu item", MENU_ITEM, (5, 5, 190, 40), parent=self.menu)
         win32gui.ShowWindow(self.menu, win32con.SW_SHOWNOACTIVATE)
-        record("menu opened")
+        record("menu opened", self.menu)
 
     def _open_dialog(self) -> None:
         style = win32con.WS_POPUP | win32con.WS_CAPTION | win32con.WS_SYSMENU
@@ -77,7 +78,7 @@ class TestWindow:
         self._child("BUTTON", "Yes", DIALOG_BUTTON, (20, 20, 100, 36), parent=self.dialog)
         win32gui.EnableWindow(self.main, False)
         win32gui.ShowWindow(self.dialog, win32con.SW_SHOW)
-        record("dialog opened")
+        record("dialog opened", self.dialog)
 
     def _handle(self, window: int, message: int, wparam: int, lparam: int) -> int:
         if message == win32con.WM_COMMAND:
@@ -108,6 +109,10 @@ class TestWindow:
             record("key", wparam, held)
             if wparam == win32con.VK_F2:
                 self._open_dialog()
+            return 0
+        if message == win32con.WM_LBUTTONDOWN and window == self.main:
+            win32gui.SetFocus(self.main)
+            record("background clicked", self.main == win32gui.GetActiveWindow())
             return 0
         if message == win32con.WM_CLOSE:
             record("closing", win32gui.GetWindowText(window))

@@ -1717,7 +1717,7 @@ class Desktop:
         self._validate_screen_point(x, y)
         # The modal's focused field would take the keys, so refuse before any input.
         self._refuse_if_blocked(x, y)
-        uia.Click(x, y)
+        self._click_at(x, y)
         owner.record_step_current()
         if caret_position in ("start", "end"):
             key = "{Home}" if caret_position == "start" else "{End}"
@@ -1729,7 +1729,7 @@ class Desktop:
             if field is not None and self._is_multiline(field):
                 key = "{Ctrl}" + key
             owner.checkpoint_current()
-            uia.SendKeys(key, waitTime=0.05)
+            self._send_keys(key, waitTime=0.05)
             owner.record_step_current()
         notes: list[str] = []
         target = None
@@ -1748,7 +1748,9 @@ class Desktop:
             # while reducing key-loss; each character is a cancellation point.
             for ch in text:
                 owner.checkpoint_current()
-                uia.SendKeys(_escape_text_for_sendkeys(ch), interval=self._KEY_SECONDS, waitTime=0)
+                self._send_keys(
+                    _escape_text_for_sendkeys(ch), interval=self._KEY_SECONDS, waitTime=0
+                )
                 owner.record_step_current()
             if text:
                 sleep(0.05)
@@ -1761,9 +1763,22 @@ class Desktop:
                 raise RuntimeError(" ".join(note for note in notes if note))
         if press_enter:
             owner.checkpoint_current()
-            uia.SendKeys("{Enter}", waitTime=0.05)
+            self._send_keys("{Enter}", waitTime=0.05)
             owner.record_step_current()
         return " ".join(note for note in notes if note)
+
+    def select_window(self, window: int | str) -> None:
+        """Choose the window for the next input. Only HiddenDesktop sends input to one window."""
+        raise ValueError(
+            "window works only together with desktop, the name of a hidden desktop. Without it, "
+            "input goes to whatever is at the coordinates or has the focus."
+        )
+
+    def _click_at(self, x: int, y: int) -> None:
+        uia.Click(x, y)
+
+    def _send_keys(self, keys: str, **timing: float) -> None:
+        uia.SendKeys(keys, **timing)
 
     # Win32 Edit styles (WinUser.h) used to tell multi-line and password fields apart.
     _ES_MULTILINE = 0x0004
@@ -1943,7 +1958,7 @@ class Desktop:
         before = self._read_value(control)
         for key in keys:
             owner.checkpoint_current()
-            uia.SendKeys(key, waitTime=0.05)
+            self._send_keys(key, waitTime=0.05)
             owner.record_step_current()
         if control is None:
             return f"Cleared with {how} (focused element unknown)."

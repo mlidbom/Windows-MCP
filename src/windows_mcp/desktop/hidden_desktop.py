@@ -4,22 +4,46 @@ tools/hidden_desktop.py starts such a server and sends it the calls that name it
 names a window too, and acts on that window only.
 """
 
+import re
 from dataclasses import replace
+from time import monotonic, sleep
+from typing import Literal
 
+import win32con
+import win32gui
 from PIL import Image
 
 import windows_mcp.uia as uia
-from windows_mcp.desktop.service import Desktop
+from windows_mcp.desktop import posted_input, window_capture
+from windows_mcp.desktop import window_list as win32_windows
+from windows_mcp.desktop.service import _EXTENDED_VKS, _MODIFIER_VKS, Desktop, _shortcut_to_vks
+from windows_mcp.desktop.views import Status
 from windows_mcp.desktop.window_list import WindowInfo
 
 __all__ = ["HiddenDesktop"]
 
 #: A place that no window covers.
 _NOWHERE = (-1_000_000, -1_000_000)
+#: What a click on a button of the title bar does. The rest of a title bar needs the real mouse.
+_TITLE_BAR_COMMANDS = {
+    win32con.HTCLOSE: win32con.SC_CLOSE,
+    win32con.HTMINBUTTON: win32con.SC_MINIMIZE,
+    win32con.HTMAXBUTTON: win32con.SC_MAXIMIZE,
+}
+#: One key in the notation of uia.SendKeys: {Home}, {{} for a brace, or a character.
+_SENT_KEY = re.compile(r"\{([^{}]+|[{}])\}|(.)", re.DOTALL)
 
 
 class HiddenDesktop(Desktop):
-    """Reads one window of a desktop that nobody sees."""
+    """Reads and uses one window at a time on a desktop that nobody sees."""
+
+    # Every text is sent at once: characters that are posted do not get lost.
+    _LONG_TEXT_PASTE_THRESHOLD = 1
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._target: WindowInfo | None = None
+        self._menus: list[WindowInfo] = []
 
     def _list_windows(self) -> list[WindowInfo]:
         # Nothing covers a window for input that is sent to the window itself.
@@ -34,3 +58,169 @@ class HiddenDesktop(Desktop):
 
     def get_screenshot(self, capture_rect: uia.Rect | None = None) -> Image.Image:
         raise ValueError("The window did not draw itself, and a hidden desktop shows no pixels")
+
+    def select_window(self, window: int | str) -> None:
+        """Choose the window that the next input goes to.
+
+        Raises:
+            ValueError: If there is no such window or it takes no input now. The message says why.
+        """
+        windows = self._list_windows()
+        matches = win32_windows.find_windows(window, windows)
+        if not matches:
+            names = ", ".join(f"{w.title} ({w.process_name})" for w in windows if w.title)
+            raise ValueError(f"No window found for {window!r}. Open windows: {names or 'none'}")
+        target = matches[0]
+        name = f"'{target.title or target.process_name}'"
+        if target.status == Status.MINIMIZED:
+            raise ValueError(f"The window {name} is minimized. Nothing was sent to it.")
+        if window_capture.is_hung(target.handle, monotonic() + 2):
+            raise ValueError(
+                f"The window {name} is not answering right now. Try again in a moment."
+            )
+        # Windows would drop real input, but not messages that are posted.
+        if not win32gui.IsWindowEnabled(target.handle):
+            dialog = win32gui.GetWindow(target.handle, win32con.GW_ENABLEDPOPUP)
+            by = ""
+            if dialog and dialog != target.handle:
+                title = win32gui.GetWindowText(dialog)
+                by = f" by the dialog '{title}'. Use window={dialog} for the dialog"
+            raise ValueError(f"The window {name} is disabled{by}. Nothing was sent to it.")
+        self._target = target
+        self._menus = window_capture.open_menus_of(target, windows)
+
+    def _selected(self) -> WindowInfo:
+        if self._target is None:
+            raise ValueError("Input on a hidden desktop needs window.")
+        return self._target
+
+    def get_coordinates_from_label(self, label: int) -> tuple[int, int]:
+        captured = self.desktop_state.captured_window
+        if captured is None or captured.handle != self._selected().handle:
+            raise ValueError("the last Snapshot was of another window")
+        return super().get_coordinates_from_label(label)
+
+    def _window_at(self, x: int, y: int) -> int:
+        """The selected window or one of its open menus, whichever is in front at (x, y)."""
+        target = self._selected()
+        for window in (*self._menus, target):
+            box = window.bounding_box
+            if box.left <= x < box.right and box.top <= y < box.bottom:
+                return window.handle
+        box = target.bounding_box
+        raise ValueError(
+            f"({x},{y}) is outside the window '{target.title or target.process_name}' "
+            f"x={box.left}..{box.right - 1}, y={box.top}..{box.bottom - 1} and its open menus"
+        )
+
+    def _validate_screen_point(self, x: int, y: int) -> None:
+        self._window_at(x, y)
+
+    def _refuse_if_blocked(self, x: int, y: int, action: str = "typed") -> None:
+        pass  # select_window() did.
+
+    def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
+        x, y = loc
+        window = self._window_at(x, y)
+        part = posted_input.title_bar_part_at(window, x, y)
+        if part is not None:
+            self._click_title_bar(window, part, button, clicks)
+            return ""
+        if window == self._selected().handle:
+            posted_input.activate(window)
+        posted_input.click(window, x, y, button, clicks)
+        posted_input.settle(window)
+        return ""
+
+    def _click_title_bar(self, window: int, part: int, button: str, clicks: int) -> None:
+        command = _TITLE_BAR_COMMANDS.get(part)
+        if command is None or button != "left" or clicks != 1:
+            raise ValueError(
+                "That is the title bar or border of the window. On a hidden desktop only a single "
+                "left click on its close, minimize and maximize buttons works."
+            )
+        if command == win32con.SC_MAXIMIZE and uia.IsZoomed(window):
+            command = win32con.SC_RESTORE
+        win32gui.PostMessage(window, win32con.WM_SYSCOMMAND, command, 0)
+        posted_input.settle(window)
+
+    def scroll(
+        self,
+        loc: tuple[int, int] | None = None,
+        type: Literal["horizontal", "vertical"] = "vertical",
+        direction: Literal["up", "down", "left", "right"] = "down",
+        wheel_times: int = 1,
+    ) -> None:
+        if direction not in (("up", "down") if type == "vertical" else ("left", "right")):
+            raise ValueError(f"Invalid direction for {type} scrolling: {direction}")
+        if wheel_times < 1:
+            raise ValueError("wheel_times must be 1 or more")
+        if not loc:
+            raise ValueError("On a hidden desktop Scroll needs loc or label: it has no pointer.")
+        x, y = loc
+        window = self._window_at(x, y)
+        posted_input.scroll(window, x, y, direction, wheel_times)
+        posted_input.settle(window)
+
+    def shortcut(self, shortcut: str) -> None:
+        *held, key = _shortcut_to_vks(shortcut)
+        self._press(key, held)
+
+    def _press(self, key: int, held: list[int]) -> None:
+        window = self._selected().handle
+        posted_input.activate(window)
+        focused = posted_input.focused_window(window)
+        posted_input.press(focused, key, held, extended=key in _EXTENDED_VKS)
+        posted_input.settle(window)
+
+    def _click_at(self, x: int, y: int) -> None:
+        self.click((x, y))
+
+    def _send_keys(self, keys: str, interval: float = 0, waitTime: float = 0) -> None:
+        held: list[int] = []
+        for name, character in _SENT_KEY.findall(keys):
+            modifier = _MODIFIER_VKS.get(name.lower())
+            if modifier is not None:
+                held.append(modifier)
+                continue
+            if name in ("{", "}"):
+                character = name
+            if character:
+                window = self._selected().handle
+                posted_input.write(posted_input.focused_window(window), character)
+            else:
+                self._press(uia.SpecialKeyNames[name.upper()], held)
+            held = []
+        sleep(waitTime)
+
+    def _paste_text(
+        self, text: str, control: uia.Control | None = None, clear: bool = False
+    ) -> tuple[str, bool] | None:
+        """Send all characters at once. The clipboard belongs to the user of the shown desktop."""
+        field = self._focused_control() if control is None else control
+        before = self._read_value(field)
+        posted_input.write(posted_input.focused_window(self._selected().handle), text)
+        self._wait_for_paste(field, before, text)
+        return self._read_back(control, text, clear, has_control_chars=False)
+
+    def _focused_control(self) -> uia.Control | None:
+        # GetFocusedControl() answers for the desktop that is shown.
+        window = self._selected().handle
+        focused = posted_input.focused_window(window)
+        try:
+            control = uia.ControlFromHandle(focused)
+            if focused != window:
+                return control
+            return control.FindFirst(
+                uia.TreeScope.TreeScope_Descendants,
+                uia.CreatePropertyCondition(uia.PropertyId.HasKeyboardFocusProperty, True),
+            )
+        except Exception:
+            return None
+
+    def _focused_element_at(self, x: int, y: int) -> uia.Control | None:
+        focused = self._focused_control()
+        try:
+            return focused if focused and focused.BoundingRectangle.contains(x, y) else None
+        except Exception:
+            return None

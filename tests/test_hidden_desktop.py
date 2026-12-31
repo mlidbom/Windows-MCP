@@ -4,6 +4,7 @@ Nothing appears on the screen, and the mouse and keyboard of the user are not to
 """
 
 import asyncio
+import ctypes
 import json
 import os
 import re
@@ -12,13 +13,14 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import pytest
 import win32con
+import win32gui
 import win32service
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
@@ -31,6 +33,9 @@ DESKTOP = "windows-mcp-tests"
 _RUN_ON_DESKTOP = (
     Path(__file__).parent.parent / "src" / "windows_mcp" / "desktop" / "_run_on_desktop.py"
 )
+
+
+T = TypeVar("T")
 
 
 class Server:
@@ -59,7 +64,9 @@ class Server:
         result = self._run(self._client.call_tool_mcp(tool, arguments))
         text = "\n".join(item.text for item in result.content if item.type == "text")
         self.images = [item for item in result.content if item.type == "image"]
-        return not result.is_error, text.replace("\\n", "\n")
+        if text.startswith("["):  # Snapshot without a picture answers with a JSON list.
+            text = "\n".join(json.loads(text))
+        return not result.is_error, text
 
     def close(self) -> None:
         self._run(self._client.close())
@@ -91,7 +98,7 @@ class RunningWindow:
         text = self._log.read_text("utf-8") if self._log.exists() else ""
         return [json.loads(line) for line in text.splitlines()]
 
-    def wait_for(self, name: str, *values: object, after: int = 0, seconds: float = 10) -> list:
+    def wait_for(self, name: str, *values: object, after: int = 0, seconds: float = 5) -> list:
         """Return the first event of that kind after the first *after* events."""
         deadline = time.monotonic() + seconds
         while True:
@@ -139,6 +146,13 @@ def test_snapshot_shows_the_window_and_its_controls(server: Server, window: Runn
     assert len(server.images) == 1
 
 
+def test_snapshot_lists_text_boxes_without_a_name(server: Server, window: RunningWindow) -> None:
+    _, text = server.call("Snapshot", desktop=DESKTOP, window=window.handle)
+
+    assert re.search(r'edit "\(unnamed\)"', text)  # The one with a single line.
+    assert re.search(r'document "\(unnamed\)"', text)
+
+
 def test_screenshot_shows_the_window_without_the_controls(
     server: Server, window: RunningWindow
 ) -> None:
@@ -176,6 +190,227 @@ def test_a_call_that_names_nothing_usable_says_why(
     _, text = server.call("Snapshot", **arguments)
 
     assert message in text
+
+
+def place_of(window: RunningWindow, number: int, parent: int = 0) -> list[int]:
+    """The center of a control on the hidden desktop, on the screen."""
+    left, top, right, bottom = on_desktop(
+        lambda: win32gui.GetWindowRect(win32gui.GetDlgItem(parent or window.handle, number))
+    )
+    return [(left + right) // 2, (top + bottom) // 2]
+
+
+def background_of(window: RunningWindow) -> list[int]:
+    """A place in the window without a control."""
+    x, y = place_of(window, window_program.LIST)
+    return [x + 150, y]
+
+
+def on_desktop(work: Callable[[], T]) -> T:
+    """Do something on a thread of the hidden desktop, where its windows can be reached."""
+    answers: list[T] = []
+
+    def run() -> None:
+        desktop = win32service.OpenDesktop(DESKTOP, 0, False, win32con.GENERIC_ALL)
+        desktop.SetThreadDesktop()
+        # In pixels of the screen, as the tools take them, however this process counts.
+        ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+        answers.append(work())
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join()
+    return answers[0]
+
+
+def text_of(window: RunningWindow, number: int) -> str:
+    """The text of the field after everything that was typed into it."""
+    texts = [event[2] for event in window.events() if event[:2] == ["text", number]]
+    return texts[-1] if texts else ""
+
+
+class TestInput:
+    """Each action, with what the window made of it."""
+
+    @pytest.fixture
+    def use(self, server: Server, window: RunningWindow) -> Callable[..., str]:
+        def call(tool: str, **arguments: object) -> str:
+            succeeded, text = server.call(
+                tool, desktop=DESKTOP, **{"window": window.process_id, **arguments}
+            )
+            assert succeeded, text
+            return text
+
+        return call
+
+    def test_click(self, use: Callable, window: RunningWindow) -> None:
+        before = len(window.events())
+
+        use("Click", loc=place_of(window, window_program.BUTTON))
+
+        window.wait_for("pressed", after=before)
+
+    def test_click_on_a_label_of_snapshot(self, use: Callable, window: RunningWindow) -> None:
+        before = len(window.events())
+        label = re.search(r'#(\d+)\][^\n]*button "Press me"', use("Snapshot")).group(1)
+
+        use("Click", label=int(label))
+
+        window.wait_for("pressed", after=before)
+
+    def test_click_makes_the_window_active(self, use: Callable, window: RunningWindow) -> None:
+        before = len(window.events())
+
+        use("Click", loc=background_of(window))
+
+        window.wait_for("background clicked", True, after=before)
+
+    def test_double_click(self, use: Callable, window: RunningWindow) -> None:
+        before = len(window.events())
+
+        use("Click", loc=place_of(window, window_program.LIST), clicks=2)
+
+        window.wait_for("row opened", after=before)
+
+    def test_right_click_opens_a_menu_whose_item_can_be_clicked(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        before = len(window.events())
+
+        use("Click", loc=place_of(window, window_program.BUTTON), button="right")
+        menu = window.wait_for("menu opened", after=before)[1]
+        assert 'button "Menu item"' in use("Snapshot")
+        use("Click", loc=place_of(window, window_program.MENU_ITEM, menu))
+
+        window.wait_for("menu item chosen", after=before)
+
+    def test_click_on_the_close_button(self, use: Callable, window: RunningWindow) -> None:
+        before = len(window.events())
+        _, top, right, _ = on_desktop(lambda: win32gui.GetWindowRect(window.handle))
+
+        use("Click", loc=[right - 30, top + 12])
+
+        window.wait_for("closing", window_program.TITLE, after=before)
+
+    @pytest.mark.parametrize("direction", ["down", "up"])
+    def test_scroll(self, use: Callable, window: RunningWindow, direction: str) -> None:
+        def first_row() -> int:
+            control = on_desktop(lambda: win32gui.GetDlgItem(window.handle, window_program.LIST))
+            return on_desktop(lambda: win32gui.SendMessage(control, win32con.LB_GETTOPINDEX, 0, 0))
+
+        place = place_of(window, window_program.LIST)
+        use("Scroll", loc=place, direction="down", wheel_times=3)
+        before = first_row()
+
+        use("Scroll", loc=place, direction=direction, wheel_times=2)
+
+        after = first_row()
+        assert after > before if direction == "down" else after < before
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param("short", id="short"),
+            pytest.param("The quick brown fox jumps over the lazy dog. " * 10, id="450-characters"),
+            pytest.param("r\u00e4ksm\u00f6rg\u00e5s \u65e5\u672c\u8a9e \U0001f600", id="unicode"),
+            pytest.param("{braces} and +^%~", id="special-characters"),
+        ],
+    )
+    def test_type_replaces_the_text(self, use: Callable, window: RunningWindow, text: str) -> None:
+        answer = use("Type", loc=place_of(window, window_program.FIELD), text=text, clear=True)
+
+        assert text_of(window, window_program.FIELD) == text
+        assert "Field reads back" in answer
+
+    def test_type_adds_to_the_text(self, use: Callable, window: RunningWindow) -> None:
+        field = place_of(window, window_program.FIELD)
+        use("Type", loc=field, text="middle", clear=True)
+
+        use("Type", loc=field, text="start ", caret_position="start")
+        use("Type", loc=field, text=" end", caret_position="end")
+
+        assert text_of(window, window_program.FIELD) == "start middle end"
+
+    def test_type_several_lines(self, use: Callable, window: RunningWindow) -> None:
+        use("Type", loc=place_of(window, window_program.NOTES), text="one\ntwo\nthree", clear=True)
+
+        assert text_of(window, window_program.NOTES) == "one\r\ntwo\r\nthree"
+
+    @pytest.mark.parametrize(
+        ("shortcut", "key", "held"),
+        [
+            pytest.param("f5", win32con.VK_F5, [], id="key"),
+            pytest.param("ctrl+b", ord("B"), ["ctrl"], id="ctrl"),
+            pytest.param("ctrl+shift+f5", win32con.VK_F5, ["ctrl", "shift"], id="ctrl-shift"),
+        ],
+    )
+    def test_shortcut(
+        self, use: Callable, window: RunningWindow, shortcut: str, key: int, held: list[str]
+    ) -> None:
+        use("Click", loc=background_of(window))
+        before = len(window.events())
+
+        use("Shortcut", shortcut=shortcut)
+
+        window.wait_for("key", key, held, after=before)
+
+    def test_no_key_stays_down(self, use: Callable, window: RunningWindow) -> None:
+        use("Click", loc=background_of(window))
+        use("Shortcut", shortcut="ctrl+shift+f5")
+        before = len(window.events())
+
+        use("Shortcut", shortcut="f6")
+
+        window.wait_for("key", win32con.VK_F6, [], after=before)
+
+    def test_a_window_behind_a_dialog_gets_no_input(
+        self, use: Callable, server: Server, window: RunningWindow
+    ) -> None:
+        button = place_of(window, window_program.BUTTON)
+        use("Click", loc=background_of(window))
+        use("Shortcut", shortcut="f2")
+        dialog = window.wait_for("dialog opened")[1]
+        before = len(window.events())
+
+        succeeded, text = server.call(
+            "Click", desktop=DESKTOP, window=window.process_id, loc=button
+        )
+
+        assert not succeeded
+        assert "disabled by the dialog 'Really?'" in text
+        assert window.events()[before:] == []
+
+        assert f"window={dialog}" in text
+        use("Click", window=dialog, loc=place_of(window, window_program.DIALOG_BUTTON, dialog))
+        window.wait_for("dialog closed", after=before)
+
+    def test_a_place_outside_the_window_is_refused(
+        self, server: Server, window: RunningWindow
+    ) -> None:
+        succeeded, text = server.call(
+            "Click", desktop=DESKTOP, window=window.process_id, loc=[5, 5]
+        )
+
+        assert not succeeded
+        assert "outside the window" in text
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("Click", {"loc": [1, 1]}),
+        ("Type", {"loc": [1, 1], "text": "x"}),
+        ("Scroll", {"loc": [1, 1]}),
+        ("Shortcut", {"shortcut": "f5"}),
+    ],
+)
+def test_input_to_a_window_needs_a_hidden_desktop(
+    server: Server, tool: str, arguments: dict
+) -> None:
+    succeeded, text = server.call(tool, window="any window", **arguments)
+
+    assert not succeeded
+    assert "window works only together with desktop" in text
 
 
 def test_a_missing_desktop_is_not_created(server: Server) -> None:

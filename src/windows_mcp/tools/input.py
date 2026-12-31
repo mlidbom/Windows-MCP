@@ -319,7 +319,7 @@ def register(
     @mcp.tool(
         name="Click",
         description=(
-            'Mouse click at coordinates [x, y] or a UI element label. button is left, right or middle; clicks is 0 for hover only, 1 to select or focus, 2 to open or activate. Provide either loc or label.'
+            'Mouse click at coordinates [x, y] or a UI element label. button is left, right or middle; clicks is 0 for hover only, 1 to select or focus, 2 to open or activate. Provide either loc or label. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user.'
         ),
         annotations=ToolAnnotations(
             title="Click",
@@ -335,9 +335,13 @@ def register(
         label: int | None = None,
         button: Literal["left", "right", "middle"] = "left",
         clicks: int = 1,
+        window: int | str | None = None,
+        desktop: str | None = None,
         ctx: Context = None,
     ) -> str:
         desktop = get_desktop()
+        if window not in (None, ""):
+            desktop.select_window(window)
         loc = _as_loc(loc)
         if loc is None and label is None:
             raise ValueError("Either loc or label must be provided.")
@@ -358,7 +362,7 @@ def register(
 
     @mcp.tool(
         name="Type",
-        description='Type text at coordinates [x, y] or a UI element label. clear=True empties the field first (an empty text with clear=True just empties it); caret_position is start, end or idle; press_enter submits afterwards. The call fails instead of pressing Enter when the field does not read back the typed text.',
+        description='Type text at coordinates [x, y] or a UI element label. clear=True empties the field first (an empty text with clear=True just empties it); caret_position is start, end or idle; press_enter submits afterwards. The call fails instead of pressing Enter when the field does not read back the typed text. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user.',
         annotations=ToolAnnotations(
             title="Type",
             readOnlyHint=False,
@@ -375,9 +379,13 @@ def register(
         clear: bool | str = False,
         caret_position: Literal["start", "idle", "end"] = "idle",
         press_enter: bool | str = False,
+        window: int | str | None = None,
+        desktop: str | None = None,
         ctx: Context = None,
     ) -> str:
         desktop = get_desktop()
+        if window not in (None, ""):
+            desktop.select_window(window)
         loc = _as_loc(loc)
         clear = _as_bool(clear, "clear")
         press_enter = _as_bool(press_enter, "press_enter")
@@ -400,7 +408,7 @@ def register(
 
     @mcp.tool(
         name="Scroll",
-        description='Scrolls at coordinates, a UI element label, or the current pointer. type is vertical or horizontal, direction up, down, left or right, wheel_times the amount (one wheel is roughly 3-5 lines).',
+        description='Scrolls at coordinates, a UI element label, or the current pointer. type is vertical or horizontal, direction up, down, left or right, wheel_times the amount (one wheel is roughly 3-5 lines). With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user.',
         annotations=ToolAnnotations(
             title="Scroll",
             readOnlyHint=False,
@@ -416,9 +424,13 @@ def register(
         type: Literal["horizontal", "vertical"] = "vertical",
         direction: Literal["up", "down", "left", "right"] = "down",
         wheel_times: int = 1,
+        window: int | str | None = None,
+        desktop: str | None = None,
         ctx: Context = None,
     ) -> str:
         desktop = get_desktop()
+        if window not in (None, ""):
+            desktop.select_window(window)
         loc = _as_loc(loc)
         if label is not None:
             loc = _resolve_label(desktop, label)
@@ -498,7 +510,7 @@ def register(
 
     @mcp.tool(
         name="Shortcut",
-        description='Press a key combination such as ctrl+c, alt+tab or win+r. Keywords: shortcut, hotkey, keyboard, key combination, system command.',
+        description='Press a key combination such as ctrl+c, alt+tab or win+r. Keywords: shortcut, hotkey, keyboard, key combination, system command. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user. Open a submenu there with the right arrow key.',
         annotations=ToolAnnotations(
             title="Shortcut",
             readOnlyHint=False,
@@ -508,8 +520,16 @@ def register(
         ),
     )
     @with_analytics(get_analytics(), "Shortcut-Tool")
-    def shortcut_tool(shortcut: str, ctx: Context = None):
-        get_desktop().shortcut(shortcut)
+    def shortcut_tool(
+        shortcut: str,
+        window: int | str | None = None,
+        desktop: str | None = None,
+        ctx: Context = None,
+    ):
+        desktop = get_desktop()
+        if window not in (None, ""):
+            desktop.select_window(window)
+        desktop.shortcut(shortcut)
         return f"Pressed {shortcut}."
 
     @mcp.tool(

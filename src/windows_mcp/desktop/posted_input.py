@@ -1,0 +1,292 @@
+"""Click, scroll and press keys by posting the messages that Windows sends for real input.
+
+SendInput and SetCursorPos work only on the desktop that is shown. A posted message reaches a window
+on any desktop, and leaves the mouse, keyboard and focus of the user alone. What Windows does with
+real input before a program gets it, such as global hotkeys, does not happen.
+"""
+
+import ctypes
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from ctypes import wintypes
+from time import monotonic, sleep
+
+import pywintypes
+import win32api
+import win32con
+import win32gui
+import win32process
+
+__all__ = [
+    "activate",
+    "click",
+    "focused_window",
+    "press",
+    "scroll",
+    "settle",
+    "title_bar_part_at",
+    "write",
+]
+
+#: A program that does not handle a message for this long is not waited for any longer.
+_ANSWER_TIMEOUT_MS = 3000
+#: How long a program gets to take posted messages from its queue.
+_SETTLE_SECONDS = 0.05
+#: How long to wait for room in the queue of a program, which holds 10,000 messages.
+_QUEUE_SECONDS = 10.0
+_ERROR_NOT_ENOUGH_QUOTA = 1816
+_WM_MOUSEHWHEEL = 0x020E
+_WHEEL_DELTA = 120
+_SMTO_ABORTIFHUNG = 0x0002
+#: Windows assigns no key to this code.
+_NO_KEY = 0xE8
+#: A program can ask for either Ctrl key or for the left one.
+_LEFT_KEYS = {
+    win32con.VK_SHIFT: win32con.VK_LSHIFT,
+    win32con.VK_CONTROL: win32con.VK_LCONTROL,
+    win32con.VK_MENU: win32con.VK_LMENU,
+}
+#: Button: message when it goes down, when it goes up, for the second click, and its flag.
+_BUTTONS = {
+    "left": (
+        win32con.WM_LBUTTONDOWN,
+        win32con.WM_LBUTTONUP,
+        win32con.WM_LBUTTONDBLCLK,
+        win32con.MK_LBUTTON,
+    ),
+    "right": (
+        win32con.WM_RBUTTONDOWN,
+        win32con.WM_RBUTTONUP,
+        win32con.WM_RBUTTONDBLCLK,
+        win32con.MK_RBUTTON,
+    ),
+    "middle": (
+        win32con.WM_MBUTTONDOWN,
+        win32con.WM_MBUTTONUP,
+        win32con.WM_MBUTTONDBLCLK,
+        win32con.MK_MBUTTON,
+    ),
+}
+
+
+class _GuiThreadInfo(ctypes.Structure):
+    _fields_ = [
+        ("size", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("active", wintypes.HWND),
+        ("focus", wintypes.HWND),
+        ("capture", wintypes.HWND),
+        ("menu_owner", wintypes.HWND),
+        ("move_size", wintypes.HWND),
+        ("caret", wintypes.HWND),
+        ("caret_box", wintypes.RECT),
+    ]
+
+
+# A library of its own, so that the argument types do not change those of other modules.
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_user32.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(_GuiThreadInfo)]
+_user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+_user32.SetActiveWindow.argtypes = [wintypes.HWND]
+_user32.SetActiveWindow.restype = wintypes.HWND
+_user32.PhysicalToLogicalPointForPerMonitorDPI.argtypes = [
+    wintypes.HWND,
+    ctypes.POINTER(wintypes.POINT),
+]
+_user32.GetWindowDpiAwarenessContext.argtypes = [wintypes.HWND]
+_user32.GetWindowDpiAwarenessContext.restype = ctypes.c_void_p
+_user32.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+_user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+_user32.GetKeyboardState.argtypes = [ctypes.c_void_p]
+_user32.SetKeyboardState.argtypes = [ctypes.c_void_p]
+_user32.SendMessageTimeoutW.argtypes = [
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+    wintypes.UINT,
+    wintypes.UINT,
+    ctypes.POINTER(ctypes.c_size_t),
+]
+_user32.SendMessageTimeoutW.restype = wintypes.LPARAM
+
+
+def _post(handle: int, message: int, wparam: int, lparam: int) -> None:
+    """Post a message, and wait for room when the queue of the program is full."""
+    deadline = monotonic() + _QUEUE_SECONDS
+    while True:
+        try:
+            win32gui.PostMessage(handle, message, wparam, lparam)
+            return
+        except pywintypes.error as error:
+            if error.winerror != _ERROR_NOT_ENOUGH_QUOTA or monotonic() >= deadline:
+                raise
+            sleep(_SETTLE_SECONDS)
+
+
+def _ask(handle: int, message: int, lparam: int = 0) -> int | None:
+    """Send a message and return the answer, or None when the program gives none in time."""
+    answer = ctypes.c_size_t()
+    if not _user32.SendMessageTimeoutW(
+        handle, message, 0, lparam, _SMTO_ABORTIFHUNG, _ANSWER_TIMEOUT_MS, ctypes.byref(answer)
+    ):
+        return None
+    return ctypes.c_ssize_t(answer.value).value
+
+
+def _pack(x: int, y: int) -> int:
+    return (y & 0xFFFF) << 16 | (x & 0xFFFF)
+
+
+def settle(handle: int) -> None:
+    """Give a program the time to handle what was posted to it."""
+    sleep(_SETTLE_SECONDS)
+    _ask(handle, win32con.WM_NULL)
+
+
+@contextmanager
+def _as_seen_by(handle: int, x: int, y: int) -> Iterator[tuple[int, int]]:
+    """Give a place on the screen as the program of a window sees it, for calls that take it.
+
+    Windows enlarges programs that do not support the scaling of their display. Such a program
+    counts in its own, smaller pixels, and Windows does not convert those in posted messages.
+    """
+    point = wintypes.POINT(x, y)
+    _user32.PhysicalToLogicalPointForPerMonitorDPI(handle, ctypes.byref(point))
+    before = _user32.SetThreadDpiAwarenessContext(_user32.GetWindowDpiAwarenessContext(handle))
+    try:
+        yield point.x, point.y
+    finally:
+        _user32.SetThreadDpiAwarenessContext(before)
+
+
+def title_bar_part_at(handle: int, x: int, y: int) -> int | None:
+    """Return the WM_NCHITTEST code of the title bar or border at a screen position, else None."""
+    with _as_seen_by(handle, x, y) as place:
+        part = _ask(handle, win32con.WM_NCHITTEST, _pack(*place))
+    return None if part in (None, win32con.HTCLIENT) or part <= 0 else part
+
+
+def _control_at(handle: int, place: tuple[int, int]) -> int:
+    """Return the innermost child window at a place on the screen, or *handle* itself."""
+    skip = win32con.CWP_SKIPINVISIBLE | win32con.CWP_SKIPDISABLED | win32con.CWP_SKIPTRANSPARENT
+    while True:
+        child = win32gui.ChildWindowFromPointEx(
+            handle, win32gui.ScreenToClient(handle, place), skip
+        )
+        if not child or child == handle:
+            return handle
+        handle = child
+
+
+def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
+    """Click what a top-level window has at a screen position. No clicks only moves there."""
+    down, up, second, held = _BUTTONS[button]
+    with _as_seen_by(handle, x, y) as place:
+        control = _control_at(handle, place)
+        inside = _pack(*win32gui.ScreenToClient(control, place))
+    if not win32gui.GetClassLong(control, win32con.GCL_STYLE) & win32con.CS_DBLCLKS:
+        second = down  # Windows sends the message for a second click only to those that want it.
+    # Without a pause: a window that asks to be told when the pointer leaves is told so at once,
+    # because the real pointer is elsewhere, and may then drop the click.
+    _post(control, win32con.WM_MOUSEMOVE, 0, inside)
+    for index in range(clicks):
+        _post(control, second if index % 2 else down, held, inside)
+        _post(control, up, 0, inside)
+
+
+def scroll(handle: int, x: int, y: int, direction: str, times: int) -> None:
+    """Turn the mouse wheel over what a top-level window has at a screen position."""
+    message = win32con.WM_MOUSEWHEEL if direction in ("up", "down") else _WM_MOUSEHWHEEL
+    delta = _WHEEL_DELTA if direction in ("up", "right") else -_WHEEL_DELTA
+    with _as_seen_by(handle, x, y) as place:
+        control = _control_at(handle, place)
+    for _ in range(times):
+        _post(control, message, _pack(0, delta), _pack(*place))
+
+
+def _threads_info(handle: int) -> _GuiThreadInfo:
+    info = _GuiThreadInfo(size=ctypes.sizeof(_GuiThreadInfo))
+    _user32.GetGUIThreadInfo(
+        win32process.GetWindowThreadProcessId(handle)[0], ctypes.byref(info)
+    )  # It stays empty when this fails.
+    return info
+
+
+@contextmanager
+def _shared_input(handle: int) -> Iterator[None]:
+    """Share the active window and the state of the keys with the program of a window."""
+    threads = win32api.GetCurrentThreadId(), win32process.GetWindowThreadProcessId(handle)[0]
+    if not _user32.AttachThreadInput(*threads, True):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        _user32.AttachThreadInput(*threads, False)
+
+
+def activate(handle: int) -> None:
+    """Make a top-level window the active one of its program, as a real click does."""
+    if _threads_info(handle).active != handle:
+        with _shared_input(handle):
+            _user32.SetActiveWindow(handle)
+
+
+def focused_window(handle: int) -> int:
+    """Return the child of a top-level window that gets the keys, or the window itself."""
+    focused = _threads_info(handle).focus
+    if focused and win32gui.GetAncestor(focused, win32con.GA_ROOT) == handle:
+        return focused
+    return handle
+
+
+@contextmanager
+def _held_down(handle: int, keys: Sequence[int]) -> Iterator[None]:
+    """Let a program see keys as held down, which it reads from its own state of the keyboard."""
+    if not keys:
+        yield
+        return
+    with _shared_input(handle):
+        before = (ctypes.c_ubyte * 256)()
+        _user32.GetKeyboardState(before)
+        pressed = (ctypes.c_ubyte * 256)(*before)
+        for key in keys:
+            pressed[key] = pressed[_LEFT_KEYS.get(key, key)] = 0x80
+        _user32.SetKeyboardState(pressed)
+        try:
+            yield
+            settle(handle)
+        finally:
+            _user32.SetKeyboardState(before)
+
+
+def _post_key(handle: int, key: int, *, down: bool, extended: bool, alt: bool) -> None:
+    if down:
+        message = win32con.WM_SYSKEYDOWN if alt else win32con.WM_KEYDOWN
+    else:
+        message = win32con.WM_SYSKEYUP if alt else win32con.WM_KEYUP
+    lparam = 1 | win32api.MapVirtualKey(key, 0) << 16 | extended << 24 | alt << 29
+    _post(handle, message, key, lparam if down else lparam | 0xC0000000)
+
+
+def press(handle: int, key: int, held: Sequence[int] = (), *, extended: bool = False) -> None:
+    """Press and release a key, by its virtual key code, while others are held down."""
+    keys = (*held, key)
+    alt = win32con.VK_MENU in keys and win32con.VK_CONTROL not in keys
+    settle(handle)  # The state of the keys has to change after what was posted before.
+    with _held_down(handle, held):
+        for it in keys:
+            _post_key(handle, it, down=True, extended=extended and it == key, alt=alt)
+        for it in reversed(keys):
+            _post_key(handle, it, down=False, extended=extended and it == key, alt=alt)
+
+
+def write(handle: int, text: str) -> None:
+    """Type characters, without the clipboard. A line break or tab has to be pressed as a key."""
+    # After a key that it handled, Avalonia drops all characters until the next key. Real typing
+    # brings one with every character.
+    _post_key(handle, _NO_KEY, down=True, extended=False, alt=False)
+    _post_key(handle, _NO_KEY, down=False, extended=False, alt=False)
+    units = text.encode("utf-16-le")
+    for index in range(0, len(units), 2):
+        _post(handle, win32con.WM_CHAR, int.from_bytes(units[index : index + 2], "little"), 1)
