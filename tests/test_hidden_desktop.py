@@ -343,6 +343,23 @@ class TestInput:
 
         page.wait_for("pointer left page")
 
+    def test_a_tooltip_does_not_get_the_click_on_what_it_covers(
+        self, use: Callable, window: RunningWindow, page: RunningWindow
+    ) -> None:
+        use("Click", loc=place_of(window, window_program.PAGE), clicks=0)
+        page.wait_for("pointer over page")
+        button = place_of(window, window_program.BUTTON)
+        assert on_desktop(lambda: win32gui.WindowFromPoint(tuple(button))) not in (
+            window.handle,
+            on_desktop(lambda: win32gui.GetDlgItem(window.handle, window_program.BUTTON)),
+        )
+        before = len(window.events())
+
+        use("Click", loc=button)
+
+        window.wait_for("pressed", after=before)
+        assert ["tooltip clicked"] not in page.events()
+
     def test_click_on_the_close_button(self, use: Callable, window: RunningWindow) -> None:
         before = len(window.events())
         _, top, right, _ = on_desktop(lambda: win32gui.GetWindowRect(window.handle))

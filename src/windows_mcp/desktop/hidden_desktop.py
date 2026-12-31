@@ -29,6 +29,8 @@ __all__ = ["HiddenDesktop"]
 
 #: A place that no window covers.
 _NOWHERE = (-1_000_000, -1_000_000)
+#: How long a program gets to close a tooltip after the pointer has left.
+_TOOLTIP_SECONDS = 0.1
 #: Windows lays this over a corner of a hidden desktop. It covers no window for a person.
 _OVERLAY_OF_WINDOWS = "UAC_InputIndicatorOverlayWnd"
 #: What a click on a button of the title bar does. The rest of a title bar needs the real mouse.
@@ -268,8 +270,18 @@ class HiddenDesktop(Desktop):
             self._keep_one_active()
         return super()._get_window_state(target, **options)
 
+    def _close_tooltip(self) -> None:
+        """Move the pointer away, as it does on its way to the next place.
+
+        Otherwise a tooltip stays open, and gets the click on what it covers.
+        """
+        if self._menus and posted_input.leave():
+            sleep(_TOOLTIP_SECONDS)
+            self._menus = window_capture.open_menus_of(self._selected(), self._list_windows())
+
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         x, y = loc
+        self._close_tooltip()
         window = self._window_at(x, y)
         if window == self._selected().handle:
             self._activate()
