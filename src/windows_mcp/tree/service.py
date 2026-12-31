@@ -1017,7 +1017,11 @@ class Tree:
                                             element=tree_node,
                                         ))
                                         semantic_added = True
+                                listed = len(interactive_nodes)
                                 self._append_word_nodes(word_elements, window_bounding_box, window_name, interactive_nodes, current_semantic_node, is_chromium=is_chromium)
+                                if not is_enabled:
+                                    for word_node in interactive_nodes[listed:]:
+                                        word_node.metadata['is_disabled'] = True
 
                     # Informative Check
                     if dom_informative_nodes is not None:
@@ -1060,7 +1064,7 @@ class Tree:
                 elif (text and runtime_id not in self._in_other_windows
                         and all(text != owner.CachedName.strip() for owner in text_owners)):
                     self._in_this_window.add(runtime_id)
-                    self._texts.append((current_semantic_node, len(current_semantic_node.children), text, box))
+                    self._texts.append((current_semantic_node, len(current_semantic_node.children), text, box, node.CachedIsEnabled))
 
             # Semantic tree: promote named structural containers to tree nodes
             semantic_parent = current_semantic_node
@@ -1170,7 +1174,8 @@ class Tree:
                                 except Exception:
                                     is_modal = False
 
-                                if is_modal:
+                                # With texts, what the dialog covers is left out one by one.
+                                if is_modal and not self.lists_texts:
                                     interactive_nodes.clear()
                         # enter dialog subtree
                         self.tree_traversal(child, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=is_dom, is_dialog=True, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=semantic_parent, ancestor_runtime_ids=ancestor_runtime_ids, is_chromium=is_chromium, page_text=page_text, text_owners=text_owners)
@@ -1240,10 +1245,11 @@ class Tree:
         The walk goes through a window from its end. Here the first text comes first, so that those
         at the top are listed if there are too many.
         """
-        for parent, index, text, box in reversed(self._texts):
+        for parent, index, text, box, is_enabled in reversed(self._texts):
             if not self.element_budget.try_consume():
                 break
-            element = TreeElementNode(name=text, control_type='Text', bounding_box=box, center=box.get_center(), window_name=window_name)
+            metadata = {} if is_enabled else {'is_disabled':True}
+            element = TreeElementNode(name=text, control_type='Text', bounding_box=box, center=box.get_center(), window_name=window_name, metadata=metadata)
             target_nodes.append(element)
             node = SemanticNode(control_type='Text', element_type='interactive', name=text, window_name=window_name, center=element.center, bounding_box=box, element=element)
             if parent.element_type == 'structural' and parent.name == text:
@@ -1299,7 +1305,7 @@ class Tree:
             self._pages = set()
             self._window = handle
             self._in_this_window:set[tuple[int,...]|None] = set()
-            self._texts:list[tuple[SemanticNode,int,str,BoundingBox]] = []
+            self._texts:list[tuple[SemanticNode,int,str,BoundingBox,bool]] = []
             self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent, is_chromium=is_chromium)
 
             self._append_texts(window_name, interactive_nodes)

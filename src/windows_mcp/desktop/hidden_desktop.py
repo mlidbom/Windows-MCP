@@ -92,6 +92,8 @@ class HiddenDesktop(Desktop):
         #: What find_windows() made of the name. The input can go to another window of the program.
         self._main: WindowInfo | None = None
         self._thread = 0
+        #: The name of the disabled control that the label of this call stands for.
+        self._disabled = ""
         self._in_program = InProgram()
         self.tree.lists_texts = True
         self._menus: list[WindowInfo] = []
@@ -133,6 +135,7 @@ class HiddenDesktop(Desktop):
             ValueError: If there is no such window or it takes no input now. The message says why.
         """
         self._in_program.load()
+        self._disabled = ""
         windows = self._list_windows()
         matches = win32_windows.find_windows(window, windows)
         if not matches:
@@ -177,11 +180,16 @@ class HiddenDesktop(Desktop):
         """The dialog that a person has to use before a window, or None."""
         if win32gui.IsWindowEnabled(window.handle):
             return None
-        # The active one comes first: a dialog can have opened another one.
-        dialog = self._active_window_of(window, windows).handle
-        if not win32gui.IsWindowEnabled(dialog):
-            dialog = win32gui.GetWindow(window.handle, win32con.GW_ENABLEDPOPUP)
-        return next((it for it in windows if it.handle == dialog != window.handle), None)
+        # The active one can be another window that is not blocked. It is the dialog only if that has
+        # no owner, like some message boxes.
+        for handle in (
+            win32gui.GetWindow(window.handle, win32con.GW_ENABLEDPOPUP),
+            self._active_window_of(window, windows).handle,
+        ):
+            for it in windows:
+                if it.handle == handle != window.handle and not self._is_menu(it):
+                    return it if win32gui.IsWindowEnabled(handle) else None
+        return None
 
     def windows_to_watch(self, window: int | str) -> list[int]:
         """The windows in which WaitFor looks: the one that is named, and a dialog that blocks it.
@@ -193,10 +201,14 @@ class HiddenDesktop(Desktop):
         matches = win32_windows.find_windows(window, windows)
         if not matches:
             raise ValueError(f"No window found for {window!r}")
-        dialog = None
-        if _names_program(window, matches[0]):
-            dialog = self._dialog_of(matches[0], windows)
-        return [it.handle for it in (matches[0], dialog) if it]
+        main, found = matches[0].handle, []
+        if _names_program(window, matches[0]) and (dialog := self._dialog_of(matches[0], windows)):
+            # A dialog that another one has opened belongs to that one.
+            handle = dialog.handle
+            while handle and handle != main:
+                found.insert(0, handle)
+                handle = win32gui.GetWindow(handle, win32con.GW_OWNER)
+        return [main, *found]
 
     def _note_on_other_window(self) -> str:
         """Say which window gets the input, if it is not the main one of the program."""
@@ -233,7 +245,18 @@ class HiddenDesktop(Desktop):
         captured = self.desktop_state.captured_window
         if captured is None or captured.handle != self._selected().handle:
             raise ValueError("the last Snapshot was of another window")
+        nodes = self.desktop_state.tree_state.interactive_nodes
+        if 0 <= label < len(nodes) and nodes[label].metadata.get("is_disabled"):
+            self._disabled = nodes[label].name
         return super().get_coordinates_from_label(label)
+
+    def _refuse_if_disabled(self) -> None:
+        """Refuse input to the label of a disabled control: keys would go to another one."""
+        if self._disabled:
+            raise ValueError(
+                f"'{self._disabled}' was disabled at the last Snapshot. Nothing was sent to it. "
+                "Click with clicks=0 only moves the pointer there, for example to see a tooltip."
+            )
 
     def _window_at(self, x: int, y: int) -> int:
         """The selected window or one of its open menus, whichever is in front at (x, y)."""
@@ -356,6 +379,8 @@ class HiddenDesktop(Desktop):
 
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         x, y = loc
+        if clicks:
+            self._refuse_if_disabled()
         note = self._note_on_other_window()  # The click can close it, so read its title now.
         self._close_tooltip(x, y)
         window = self._window_at(x, y)
@@ -371,6 +396,7 @@ class HiddenDesktop(Desktop):
         return note
 
     def type(self, *arguments: Any, **options: Any) -> str:
+        self._refuse_if_disabled()
         note = self._note_on_other_window()
         return f"{super().type(*arguments, **options)} {note}".strip()
 

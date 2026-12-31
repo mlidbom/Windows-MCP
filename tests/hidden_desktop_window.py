@@ -21,7 +21,7 @@ import win32gui
 BUTTON, FIELD, LIST, NOTES, CHOICE, PAGE = 101, 102, 103, 104, 105, 106
 MENU_ITEM, DIALOG_BUTTON = 201, 301
 TITLE = "Hidden desktop test window"
-TEXT, WORKING = "200 rows", "Searching..."
+TEXT, WORKING, LOCKED = "200 rows", "Searching...", "locked"
 #: Set to that of Windows Forms to be taken for such a program.
 CLASS_PREFIX_ENV = "HIDDEN_DESKTOP_TEST_CLASS_PREFIX"
 CLASS_PREFIX = os.environ.get(CLASS_PREFIX_ENV, "")
@@ -117,6 +117,9 @@ class TestWindow:
         style = win32con.WS_POPUP | win32con.WS_CAPTION | win32con.WS_SYSMENU
         self.dialog = self._create("Dialog", "Really?", style, 0, (250, 250, 260, 140))
         self._child("BUTTON", "Yes", DIALOG_BUTTON, (20, 20, 100, 36), parent=self.dialog)
+        self._child("EDIT", "first", 0, (20, 64, 90, 24), parent=self.dialog)
+        disabled = self._child("EDIT", LOCKED, 0, (130, 64, 90, 24), parent=self.dialog)
+        win32gui.EnableWindow(disabled, False)
         win32gui.EnableWindow(self.main, False)
         win32gui.ShowWindow(self.dialog, win32con.SW_SHOW)
         record("dialog opened", self.dialog)

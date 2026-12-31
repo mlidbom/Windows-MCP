@@ -649,6 +649,56 @@ class TestInput:
         window.wait_for("dialog closed", after=before)
         assert 'button "Press me"' in use("Snapshot")
 
+    def test_another_active_window_is_not_taken_for_the_dialog(
+        self, use: Callable, window: RunningWindow, open_window: Callable
+    ) -> None:
+        second = open_window("f4", "second opened")
+        before = len(window.events())
+        use("Shortcut", window=window.handle, shortcut="f2")
+        dialog = window.wait_for("dialog opened", after=before)[1]
+        try:
+            use("Shortcut", window=second, shortcut="f6")
+            assert active_window_of(window) == second
+
+            shown = use("Snapshot")
+        finally:
+            yes = place_of(window, window_program.DIALOG_BUTTON, dialog)
+            use("Click", window=dialog, loc=yes)
+
+        assert "This is the dialog 'Really?'" in shown
+
+    @pytest.mark.parametrize("tool", ["Click", "Type"])
+    def test_the_label_of_a_disabled_control_gets_no_input(
+        self, use: Callable, server: Server, window: RunningWindow, dialog: int, tool: str
+    ) -> None:
+        shown = use("Snapshot")
+        label = int(re.search(r"#(\d+)\][^\n]*edit[^\n]*\[disabled\]", shown)[1])
+        arguments = {"text": "abc"} if tool == "Type" else {}
+
+        succeeded, text = server.call(
+            tool, desktop=DESKTOP, window=window.process_id, label=label, **arguments
+        )
+
+        assert not succeeded
+        assert "was disabled at the last Snapshot" in text
+        assert "pointer is at" in use("Click", label=label, clicks=0)
+        assert "'firstabc'" not in use("Snapshot")
+
+    def test_the_text_of_a_disabled_field_is_not_enabled(
+        self, server: Server, window: RunningWindow, dialog: int
+    ) -> None:
+        succeeded, text = server.call(
+            "WaitFor",
+            desktop=DESKTOP,
+            window=window.process_id,
+            condition="element_enabled",
+            text=window_program.LOCKED,
+            timeout=0.3,
+        )
+
+        assert not succeeded
+        assert "was disabled" in text
+
     def test_wait_for_looks_at_a_dialog_and_the_window_behind_it(
         self, use: Callable, server: Server, window: RunningWindow, dialog: int
     ) -> None:
@@ -660,7 +710,7 @@ class TestInput:
             desktop=DESKTOP,
             window=window.process_id,
             condition="text_gone",
-            text=window_program.TEXT,
+            text="Press me",
             timeout=0.3,
         )
 
