@@ -25,6 +25,7 @@ __all__ = [
     "press",
     "scroll",
     "settle",
+    "thread_of",
     "title_bar_part_at",
     "write",
 ]
@@ -243,18 +244,21 @@ def scroll(handle: int, x: int, y: int, direction: str, times: int) -> None:
             _post(control, message, _pack(0, delta), _pack(*place))
 
 
-def _threads_info(handle: int) -> _GuiThreadInfo:
+def thread_of(handle: int) -> int:
+    """Return the thread that a window belongs to."""
+    return win32process.GetWindowThreadProcessId(handle)[0]
+
+
+def _info_of(thread: int) -> _GuiThreadInfo:
     info = _GuiThreadInfo(size=ctypes.sizeof(_GuiThreadInfo))
-    _user32.GetGUIThreadInfo(
-        win32process.GetWindowThreadProcessId(handle)[0], ctypes.byref(info)
-    )  # It stays empty when this fails.
+    _user32.GetGUIThreadInfo(thread, ctypes.byref(info))  # It stays empty when this fails.
     return info
 
 
 @contextmanager
 def _shared_input(handle: int) -> Iterator[None]:
     """Share the active window and the state of the keys with the program of a window."""
-    threads = win32api.GetCurrentThreadId(), win32process.GetWindowThreadProcessId(handle)[0]
+    threads = win32api.GetCurrentThreadId(), thread_of(handle)
     if not _user32.AttachThreadInput(*threads, True):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -263,21 +267,21 @@ def _shared_input(handle: int) -> Iterator[None]:
         _user32.AttachThreadInput(*threads, False)
 
 
-def active_window(handle: int) -> int:
-    """Return the active window of the thread that a window belongs to, or 0."""
-    return _threads_info(handle).active or 0
+def active_window(thread: int) -> int:
+    """Return the active window of a thread, or 0. It can be hidden: see HiddenDesktop."""
+    return _info_of(thread).active or 0
 
 
 def activate(handle: int) -> None:
     """Make a top-level window the active one of its program, as a real click does."""
-    if active_window(handle) != handle:
+    if active_window(thread_of(handle)) != handle:
         with _shared_input(handle):
             _user32.SetActiveWindow(handle)
 
 
 def focused_window(handle: int) -> int:
     """Return the child of a top-level window that gets the keys, or the window itself."""
-    focused = _threads_info(handle).focus
+    focused = _info_of(thread_of(handle)).focus
     if focused and win32gui.GetAncestor(focused, win32con.GA_ROOT) == handle:
         return focused
     return handle

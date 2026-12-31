@@ -160,6 +160,9 @@ class TestWindow:
         ):
             self._close_menu("menu item chosen")
             return 0
+        if window == self.second and message == win32con.WM_KEYDOWN and wparam == win32con.VK_F4:
+            win32gui.ShowWindow(window, win32con.SW_HIDE)
+            return 0
         if window == self.own_menu:
             if message == win32con.WM_KEYDOWN and wparam == win32con.VK_RETURN:
                 record("own menu item chosen")

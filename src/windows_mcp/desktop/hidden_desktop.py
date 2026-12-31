@@ -8,7 +8,7 @@ import logging
 import re
 from dataclasses import replace
 from time import monotonic, sleep
-from typing import Literal
+from typing import Any, Literal
 
 import win32con
 import win32gui
@@ -18,7 +18,7 @@ import windows_mcp.uia as uia
 from windows_mcp.desktop import posted_input, window_capture
 from windows_mcp.desktop import window_list as win32_windows
 from windows_mcp.desktop.service import _EXTENDED_VKS, _MODIFIER_VKS, Desktop, _shortcut_to_vks
-from windows_mcp.desktop.views import Status
+from windows_mcp.desktop.views import DesktopState, Status
 from windows_mcp.desktop.window_list import _MENU_CLASSES, WindowInfo
 
 logger = logging.getLogger(__name__)
@@ -61,6 +61,11 @@ def _is_for_windows(key: int, held: list[int]) -> bool:
     return _CTRL in held and key == win32con.VK_ESCAPE
 
 
+def _title_of(handle: int) -> str:
+    title = win32gui.GetWindowText(handle)
+    return f"'{title}'" if title else "one without a title"
+
+
 def _names_program(name: int | str, window: WindowInfo) -> bool:
     """Whether a name by which a window was found means its program."""
     text = str(name).strip()
@@ -80,6 +85,7 @@ class HiddenDesktop(Desktop):
         self._target: WindowInfo | None = None
         #: What find_windows() made of the name. The input can go to another window of the program.
         self._main: WindowInfo | None = None
+        self._thread = 0
         self._menus: list[WindowInfo] = []
         try:
             # Before it changes a control, UI Automation gives it the focus. That fails on a desktop
@@ -119,6 +125,8 @@ class HiddenDesktop(Desktop):
             names = ", ".join(f"{w.title} ({w.process_name})" for w in windows if w.title)
             raise ValueError(f"No window found for {window!r}. Open windows: {names or 'none'}")
         target = self._main = matches[0]
+        self._thread = posted_input.thread_of(target.handle)
+        self._keep_one_active()
         if for_keys and _names_program(window, target):
             target = self._active_window_of(target, windows)
         name = f"'{target.title or target.process_name}'"
@@ -142,7 +150,7 @@ class HiddenDesktop(Desktop):
     @staticmethod
     def _active_window_of(window: WindowInfo, windows: list[WindowInfo]) -> WindowInfo:
         """The active window of the program of a window, or that window if none is active."""
-        active = posted_input.active_window(window.handle)
+        active = posted_input.active_window(posted_input.thread_of(window.handle))
         if active in (0, window.handle) or not win32gui.IsWindowVisible(active):
             return window
         for other in windows:
@@ -191,10 +199,10 @@ class HiddenDesktop(Desktop):
         """
         if front := self._covering(x, y):
             target = self._selected()
-            covering = win32gui.GetWindowText(front) or "a window without a title"
             raise ValueError(
                 f"({x},{y}) in the window '{target.title or target.process_name}' is covered by "
-                f"'{covering}'. Nothing was sent to it. Use window={front} for the one in front."
+                f"{_title_of(front)}. Nothing was sent to it. Use window={front} for the one in "
+                "front."
             )
 
     def _validate_screen_point(self, x: int, y: int) -> None:
@@ -203,14 +211,43 @@ class HiddenDesktop(Desktop):
     def _refuse_if_blocked(self, x: int, y: int, action: str = "typed") -> None:
         pass  # select_window() did.
 
+    @staticmethod
+    def _is_menu(window: WindowInfo) -> bool:
+        # A borderless main window that is topmost counts as a menu too. It has no owner, but
+        # neither do the menus of Windows itself.
+        return window.is_menu and bool(window.owner or window.class_name in _MENU_CLASSES)
+
     def _activate(self) -> None:
         """Make the selected window active, but not a menu: a program closes its menus then."""
         window = self._selected()
-        # A borderless main window that is topmost counts as a menu too. It has no owner, but
-        # neither do the menus of Windows itself.
-        is_menu = window.is_menu and (window.owner or window.class_name in _MENU_CLASSES)
-        if not is_menu:
+        if not self._is_menu(window):
             posted_input.activate(window.handle)
+
+    def _keep_one_active(self) -> None:
+        """Activate the next window of the program if its active one is gone or hidden.
+
+        Windows does that itself on the desktop that is shown. On another one, it does so only for
+        a window that is minimized, and a program only for a window that another one owns.
+        """
+        active = posted_input.active_window(self._thread)
+        if active and win32gui.IsWindowVisible(active):
+            return
+        for window in self._list_windows():
+            if (
+                posted_input.thread_of(window.handle) == self._thread
+                and window.status != Status.MINIMIZED
+                and not self._is_menu(window)
+                and win32gui.IsWindowEnabled(window.handle)
+            ):
+                posted_input.activate(window.handle)
+                posted_input.settle(window.handle)
+                return
+
+    def _get_window_state(self, target: int | str, **options: Any) -> DesktopState:
+        if matches := win32_windows.find_windows(target, self._list_windows()):
+            self._thread = posted_input.thread_of(matches[0].handle)
+            self._keep_one_active()
+        return super()._get_window_state(target, **options)
 
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         x, y = loc
@@ -221,8 +258,9 @@ class HiddenDesktop(Desktop):
         part = posted_input.title_bar_part_at(window, x, y)
         if part is not None:
             self._click_title_bar(window, part, button, clicks)
-            return ""
-        posted_input.click(window, x, y, button, clicks)
+        else:
+            posted_input.click(window, x, y, button, clicks)
+        self._keep_one_active()
         return ""
 
     def _click_title_bar(self, window: int, part: int, button: str, clicks: int) -> None:
@@ -269,11 +307,14 @@ class HiddenDesktop(Desktop):
                 f"{shortcut} is handled by Windows itself, only on the desktop that is shown. "
                 "Nothing was pressed."
             )
-        self._press(key, held)
         target = self._selected()
-        if target.handle == self._main.handle:
-            return ""
-        return f"It went to the active window, '{target.title}' (window={target.handle})."
+        note = ""
+        if target.handle != self._main.handle:  # The key can close it, so read its title now.
+            title = _title_of(target.handle)
+            note = f"It went to the active window, {title} (window={target.handle})."
+        self._press(key, held)
+        self._keep_one_active()
+        return note
 
     def _press(self, key: int, held: list[int]) -> None:
         window = self._selected().handle

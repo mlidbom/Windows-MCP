@@ -1139,6 +1139,8 @@ someone works at the computer. This is not one of the virtual desktops of Task V
   window owns, nothing is clicked, and the error names the one in front.
 - If `window` is a process ID or name, `Shortcut` sends the keys to the active window of that program, such as a dialog
   or a menu in a window of its own. The answer names it.
+- When the active window closes or hides itself, the next one of the program becomes active, as on the desktop that is
+  shown. If that happens between two calls, the second one makes up for it.
 - Nothing appears on the screen, and the mouse, keyboard, focus and clipboard of the user are left alone. The
   tools do not wait for control of the desktop, see [Desktop control](#desktop-control).
 - Clicks and keys are posted to the window as messages, because Windows gives real input only to the desktop that is
