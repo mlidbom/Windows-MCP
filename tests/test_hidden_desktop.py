@@ -354,6 +354,28 @@ class TestInput:
 
         window.wait_for("key", key, held, after=before)
 
+    @pytest.mark.parametrize(
+        ("shortcut", "reason"),
+        [
+            *((keys, "clipboard") for keys in ("ctrl+c", "ctrl+x", "ctrl+v", "ctrl+shift+v")),
+            *((keys, "clipboard") for keys in ("ctrl+insert", "shift+insert", "shift+delete")),
+            *((keys, "Windows itself") for keys in ("win+r", "win", "alt+tab", "ctrl+esc")),
+        ],
+    )
+    def test_shortcuts_that_reach_the_user_are_refused(
+        self, use: Callable, server: Server, window: RunningWindow, shortcut: str, reason: str
+    ) -> None:
+        use("Click", loc=background_of(window))
+        before = len(window.events())
+
+        succeeded, text = server.call(
+            "Shortcut", desktop=DESKTOP, window=window.process_id, shortcut=shortcut
+        )
+
+        assert not succeeded
+        assert reason in text
+        assert window.events()[before:] == []
+
     def test_no_key_stays_down(self, use: Callable, window: RunningWindow) -> None:
         use("Click", loc=background_of(window))
         use("Shortcut", shortcut="ctrl+shift+f5")

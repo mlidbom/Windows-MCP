@@ -1116,6 +1116,34 @@ mistakes are fine, and if several windows match, the main window is captured and
 
 `window` cannot be combined with `display`, `region` or `ocr`.
 
+### Using a program on a hidden desktop
+
+Windows can run programs on a desktop that is not shown (`CreateDesktop`), for example to test them while
+someone works at the computer. This is not one of the virtual desktops of Task View. `Snapshot`, `Screenshot`, `Click`,
+`Type`, `Scroll` and `Shortcut` reach such a program with `desktop`, the name of its desktop, together with `window`:
+
+```json
+{
+  "name": "Click",
+  "arguments": {
+    "desktop": "my-tests",
+    "window": 12345,
+    "loc": [320, 180]
+  }
+}
+```
+
+- `window` takes the same values as in [Capturing one window](#capturing-one-window). Input goes only to that window and
+  its open menus, also when another window covers it. A dialog is a window of its own.
+- Nothing appears on the screen, and the mouse, keyboard, focus and clipboard of the user are left alone. The
+  tools do not wait for control of the desktop, see [Desktop control](#desktop-control).
+- Clicks and keys are posted to the window as messages, because Windows gives real input only to the desktop that is
+  shown. Programs that ask for the real mouse or keyboard, such as those made with WPF, do not notice them.
+- Copy, cut and paste keys are refused, because all desktops share one clipboard. `Type` does not use it there.
+- Open a submenu with the right arrow key. One that a click opens can close again at once.
+- The desktop must exist, and whoever starts the program there keeps it open. A server of its own runs on it from the first call
+  until ten minutes after the last one.
+
 ## 🤝 Connect with Us
 Stay updated and join our community:
 

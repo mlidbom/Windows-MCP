@@ -30,8 +30,27 @@ _TITLE_BAR_COMMANDS = {
     win32con.HTMINBUTTON: win32con.SC_MINIMIZE,
     win32con.HTMAXBUTTON: win32con.SC_MAXIMIZE,
 }
+_CTRL, _SHIFT, _ALT = win32con.VK_CONTROL, win32con.VK_SHIFT, win32con.VK_MENU
 #: One key in the notation of uia.SendKeys: {Home}, {{} for a brace, or a character.
 _SENT_KEY = re.compile(r"\{([^{}]+|[{}])\}|(.)", re.DOTALL)
+
+
+def _uses_clipboard(key: int, held: list[int]) -> bool:
+    """Whether a shortcut copies, cuts or pastes in most programs."""
+    if _ALT in held:
+        return False  # Ctrl+Alt types characters on many keyboards.
+    if _CTRL in held:
+        return key in (ord("C"), ord("X"), ord("V"), win32con.VK_INSERT)
+    return _SHIFT in held and key in (win32con.VK_INSERT, win32con.VK_DELETE)
+
+
+def _is_for_windows(key: int, held: list[int]) -> bool:
+    """Whether Windows handles a shortcut before any program gets it."""
+    if win32con.VK_LWIN in (key, *held) or key == win32con.VK_SNAPSHOT:
+        return True
+    if _ALT in held:
+        return key in (win32con.VK_TAB, win32con.VK_ESCAPE)
+    return _CTRL in held and key == win32con.VK_ESCAPE
 
 
 class HiddenDesktop(Desktop):
@@ -164,6 +183,16 @@ class HiddenDesktop(Desktop):
 
     def shortcut(self, shortcut: str) -> None:
         *held, key = _shortcut_to_vks(shortcut)
+        if _uses_clipboard(key, held):
+            raise ValueError(
+                f"{shortcut} would use the clipboard, which a hidden desktop shares with the user. "
+                "Nothing was pressed. Type enters text without the clipboard."
+            )
+        if _is_for_windows(key, held):
+            raise ValueError(
+                f"{shortcut} is handled by Windows itself, only on the desktop that is shown. "
+                "Nothing was pressed."
+            )
         self._press(key, held)
 
     def _press(self, key: int, held: list[int]) -> None:

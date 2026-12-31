@@ -510,7 +510,7 @@ def register(
 
     @mcp.tool(
         name="Shortcut",
-        description='Press a key combination such as ctrl+c, alt+tab or win+r. Keywords: shortcut, hotkey, keyboard, key combination, system command. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user. Open a submenu there with the right arrow key.',
+        description='Press a key combination such as ctrl+c, alt+tab or win+r. Keywords: shortcut, hotkey, keyboard, key combination, system command. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user. Open a submenu there with the right arrow key. Copy, cut and paste keys are refused there, because the clipboard belongs to the user.',
         annotations=ToolAnnotations(
             title="Shortcut",
             readOnlyHint=False,
