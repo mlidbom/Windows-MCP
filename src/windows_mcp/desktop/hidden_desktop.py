@@ -10,6 +10,7 @@ from dataclasses import replace
 from time import monotonic, sleep
 from typing import Any, Literal
 
+import pywintypes
 import win32con
 import win32gui
 from PIL import Image
@@ -96,7 +97,7 @@ class HiddenDesktop(Desktop):
 
     def _list_windows(self) -> list[WindowInfo]:
         # Nobody can move a window aside here, so what others cover is listed too. A click there
-        # brings the window to the front first, or is refused (see _refuse_if_covered()).
+        # brings the window to the front first, or is refused (see _uncover()).
         return [replace(window, visible_percent=100) for window in super()._list_windows()]
 
     def _click_reaches(self, x: int, y: int, handles: set[int]) -> bool:
@@ -125,6 +126,12 @@ class HiddenDesktop(Desktop):
             names = ", ".join(f"{w.title} ({w.process_name})" for w in windows if w.title)
             raise ValueError(f"No window found for {window!r}. Open windows: {names or 'none'}")
         target = self._main = matches[0]
+        # First of all: everything else can wait for the program.
+        if window_capture.is_hung(target.handle, monotonic() + 2):
+            raise ValueError(
+                f"The window '{target.title or target.process_name}' is not answering right now. "
+                "Try again in a moment."
+            )
         self._thread = posted_input.thread_of(target.handle)
         self._keep_one_active()
         if for_keys and _names_program(window, target):
@@ -132,10 +139,6 @@ class HiddenDesktop(Desktop):
         name = f"'{target.title or target.process_name}'"
         if target.status == Status.MINIMIZED:
             raise ValueError(f"The window {name} is minimized. Nothing was sent to it.")
-        if window_capture.is_hung(target.handle, monotonic() + 2):
-            raise ValueError(
-                f"The window {name} is not answering right now. Try again in a moment."
-            )
         # Windows would drop real input, but not messages that are posted.
         if not win32gui.IsWindowEnabled(target.handle):
             dialog = win32gui.GetWindow(target.handle, win32con.GW_ENABLEDPOPUP)
@@ -191,12 +194,18 @@ class HiddenDesktop(Desktop):
             return 0
         return 0 if win32gui.GetClassName(front) == _OVERLAY_OF_WINDOWS else front
 
-    def _refuse_if_covered(self, x: int, y: int) -> None:
-        """Refuse input that a person could not give: a window lies over the selected one.
+    def _uncover(self, x: int, y: int) -> None:
+        """Bring the selected window to the front if another one covers it at (x, y).
 
-        That one is active, so it is in front of all others but the windows that it owns and those
-        that are always on top.
+        Raises:
+            ValueError: If one still does, such as one that it owns. A person could not use that
+                place either.
         """
+        if not self._covering(x, y):
+            return
+        self._activate()
+        # Being active is not enough: each thread has an active window of its own.
+        posted_input.bring_to_front(self._selected().handle)
         if front := self._covering(x, y):
             target = self._selected()
             raise ValueError(
@@ -227,21 +236,27 @@ class HiddenDesktop(Desktop):
         """Activate the next window of the program if its active one is gone or hidden.
 
         Windows does that itself on the desktop that is shown. On another one, it does so only for
-        a window that is minimized, and a program only for a window that another one owns.
+        a window that is minimized, and a program only for a window that another one owns. If it
+        fails, such as when the program ends, the call goes on without it.
         """
         active = posted_input.active_window(self._thread)
         if active and win32gui.IsWindowVisible(active):
             return
-        for window in self._list_windows():
-            if (
-                posted_input.thread_of(window.handle) == self._thread
-                and window.status != Status.MINIMIZED
-                and not self._is_menu(window)
-                and win32gui.IsWindowEnabled(window.handle)
-            ):
-                posted_input.activate(window.handle)
-                posted_input.settle(window.handle)
-                return
+        try:
+            for window in self._list_windows():
+                if (
+                    posted_input.thread_of(window.handle) == self._thread
+                    and window.status != Status.MINIMIZED
+                    and not self._is_menu(window)
+                    and win32gui.IsWindowEnabled(window.handle)
+                ):
+                    # A program that is busy would hold this up. The next call makes up for it.
+                    if not window_capture.is_hung(window.handle, monotonic() + 0.5):
+                        posted_input.activate(window.handle)
+                        posted_input.settle(window.handle)
+                    return
+        except OSError, pywintypes.error:
+            logger.info("No other window was activated", exc_info=True)
 
     def _get_window_state(self, target: int | str, **options: Any) -> DesktopState:
         if matches := win32_windows.find_windows(target, self._list_windows()):
@@ -254,7 +269,7 @@ class HiddenDesktop(Desktop):
         window = self._window_at(x, y)
         if window == self._selected().handle:
             self._activate()
-        self._refuse_if_covered(x, y)
+        self._uncover(x, y)
         part = posted_input.title_bar_part_at(window, x, y)
         if part is not None:
             self._click_title_bar(window, part, button, clicks)
@@ -290,9 +305,7 @@ class HiddenDesktop(Desktop):
             raise ValueError("On a hidden desktop Scroll needs loc or label: it has no pointer.")
         x, y = loc
         window = self._window_at(x, y)
-        if self._covering(x, y):
-            self._activate()  # The wheel alone does not bring a window to the front.
-            self._refuse_if_covered(x, y)
+        self._uncover(x, y)
         posted_input.scroll(window, x, y, direction, wheel_times)
 
     def shortcut(self, shortcut: str) -> str:
@@ -313,7 +326,6 @@ class HiddenDesktop(Desktop):
             title = _title_of(target.handle)
             note = f"It went to the active window, {title} (window={target.handle})."
         self._press(key, held)
-        self._keep_one_active()
         return note
 
     def _press(self, key: int, held: list[int]) -> None:
@@ -322,6 +334,7 @@ class HiddenDesktop(Desktop):
         focused = posted_input.focused_window(window)
         posted_input.press(focused, key, held, extended=key in _EXTENDED_VKS)
         posted_input.settle(window)
+        self._keep_one_active()
 
     def _click_at(self, x: int, y: int) -> None:
         self.click((x, y))

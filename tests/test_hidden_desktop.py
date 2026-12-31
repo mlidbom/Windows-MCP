@@ -562,6 +562,22 @@ class TestInput:
 
         assert on_desktop(lambda: win32gui.WindowFromPoint(tuple(place))) != second
 
+    @pytest.mark.parametrize(("tool", "event"), [("Click", "pressed"), ("Scroll", None)])
+    def test_a_window_of_another_program_is_no_obstacle(
+        self, use: Callable, window: RunningWindow, tmp_path: Path, tool: str, event: str | None
+    ) -> None:
+        other = RunningWindow(tmp_path / "other.log")  # At the same place.
+        try:
+            for one in (other, window, other, window):
+                before = len(one.events())
+
+                use(tool, window=one.handle, loc=place_of(one, window_program.BUTTON))
+
+                if event:
+                    one.wait_for(event, after=before)
+        finally:
+            other.close()
+
     @pytest.mark.parametrize("how", ["closed", "hidden", "closed-by-itself"])
     def test_the_next_window_becomes_active(
         self, use: Callable, window: RunningWindow, open_window: Callable, how: str
@@ -713,35 +729,96 @@ def test_only_a_menu_is_not_made_active(
     assert made_active == ([2] if activated else [])
 
 
-def test_no_menu_becomes_active_when_the_active_window_is_gone(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from windows_mcp.desktop import hidden_desktop
-    from windows_mcp.desktop.views import Status
-    from windows_mcp.desktop.window_list import WindowInfo
-    from windows_mcp.tree.views import BoundingBox
+class TestWithoutAnActiveWindow:
+    """What HiddenDesktop does when no window of a program is active."""
 
-    made_active: list[int] = []
-    monkeypatch.setattr(hidden_desktop.posted_input, "active_window", lambda thread: 0)
-    monkeypatch.setattr(hidden_desktop.posted_input, "thread_of", lambda handle: 7)
-    monkeypatch.setattr(hidden_desktop.posted_input, "activate", made_active.append)
-    monkeypatch.setattr(hidden_desktop.posted_input, "settle", lambda handle: None)
-    monkeypatch.setattr(hidden_desktop.win32gui, "IsWindowEnabled", lambda handle: handle != 3)
-    box = BoundingBox(left=0, top=0, right=9, bottom=9, width=9, height=9)
+    @pytest.fixture
+    def made_active(self, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+        from windows_mcp.desktop import hidden_desktop
 
-    def window(handle: int, status: Status = Status.NORMAL, **values: object) -> WindowInfo:
-        names = {"title": "", "class_name": "", "process_id": 3, "process_name": "app.exe"}
-        return WindowInfo(handle=handle, status=status, bounding_box=box, **{**names, **values})
+        made_active: list[int] = []
+        posted = hidden_desktop.posted_input
+        monkeypatch.setattr(posted, "active_window", lambda thread: 0)
+        monkeypatch.setattr(posted, "thread_of", lambda handle: 7)
+        monkeypatch.setattr(posted, "activate", made_active.append)
+        monkeypatch.setattr(posted, "settle", lambda handle: None)
+        monkeypatch.setattr(hidden_desktop.win32gui, "IsWindowEnabled", lambda handle: handle != 3)
+        monkeypatch.setattr(hidden_desktop.window_capture, "is_hung", lambda handle, until: False)
+        return made_active
 
-    menu, minimized, disabled = (
-        window(1, is_menu=True, owner=5),
-        window(2, Status.MINIMIZED),
-        window(3),
-    )
-    desktop = hidden_desktop.HiddenDesktop.__new__(hidden_desktop.HiddenDesktop)
-    desktop._thread = 7
-    desktop._list_windows = lambda: [menu, minimized, disabled, window(4), window(5)]
+    @staticmethod
+    def desktop_with(*windows: dict) -> Any:
+        from windows_mcp.desktop import hidden_desktop
+        from windows_mcp.desktop.views import Status
+        from windows_mcp.desktop.window_list import WindowInfo
+        from windows_mcp.tree.views import BoundingBox
 
-    desktop._keep_one_active()
+        shared = {
+            "title": "Window",
+            "class_name": "",
+            "process_id": 3,
+            "process_name": "app.exe",
+            "status": Status.NORMAL,
+            "bounding_box": BoundingBox(left=0, top=0, right=9, bottom=9, width=9, height=9),
+        }
+        listed = [WindowInfo(**{**shared, **window}) for window in windows]
+        desktop = hidden_desktop.HiddenDesktop.__new__(hidden_desktop.HiddenDesktop)
+        desktop._thread = 7
+        desktop._target = desktop._main = listed[-1]
+        desktop._list_windows = lambda: listed
+        return desktop
 
-    assert made_active == [4]
+    def test_the_next_one_that_is_no_menu_becomes_active(self, made_active: list[int]) -> None:
+        from windows_mcp.desktop.views import Status
+
+        menu, minimized = (
+            {"handle": 1, "is_menu": True, "owner": 5},
+            {"handle": 2, "status": Status.MINIMIZED},
+        )
+        disabled = {"handle": 3}
+
+        self.desktop_with(
+            menu, minimized, disabled, {"handle": 4}, {"handle": 5}
+        )._keep_one_active()
+
+        assert made_active == [4]
+
+    def test_a_program_that_is_busy_is_not_waited_for(
+        self, made_active: list[int], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from windows_mcp.desktop import hidden_desktop
+
+        monkeypatch.setattr(hidden_desktop.window_capture, "is_hung", lambda handle, until: True)
+        desktop = self.desktop_with({"handle": 4})
+
+        desktop._keep_one_active()
+        with pytest.raises(ValueError, match="'Window' is not answering"):
+            desktop.select_window(4)
+
+        assert made_active == []
+
+    def test_a_program_that_ends_does_not_fail_the_call(
+        self, made_active: list[int], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from windows_mcp.desktop import hidden_desktop
+
+        def fail(handle: int) -> None:
+            raise OSError("The thread has ended")
+
+        monkeypatch.setattr(hidden_desktop.posted_input, "activate", fail)
+
+        self.desktop_with({"handle": 4})._keep_one_active()
+
+    def test_each_key_is_followed_by_the_check(
+        self, made_active: list[int], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from windows_mcp.desktop import hidden_desktop
+
+        monkeypatch.setattr(hidden_desktop.posted_input, "focused_window", lambda handle: handle)
+        monkeypatch.setattr(hidden_desktop.posted_input, "press", lambda *keys, **options: None)
+        desktop = self.desktop_with({"handle": 4})
+        desktop._activate = lambda: None
+
+        desktop._send_keys("{Enter}")  # As Type presses it.
+
+        assert made_active == [4]

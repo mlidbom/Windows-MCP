@@ -20,6 +20,7 @@ import win32process
 __all__ = [
     "activate",
     "active_window",
+    "bring_to_front",
     "click",
     "focused_window",
     "press",
@@ -277,6 +278,36 @@ def activate(handle: int) -> None:
     if active_window(thread_of(handle)) != handle:
         with _shared_input(handle):
             _user32.SetActiveWindow(handle)
+
+
+def _is_topmost(handle: int) -> bool:
+    return bool(win32gui.GetWindowLong(handle, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOPMOST)
+
+
+def bring_to_front(handle: int) -> None:
+    """Put a top-level window and those that it owns in front of those of other programs.
+
+    Only a program in the foreground may ask Windows for that, and there is none on a hidden
+    desktop. To make the window topmost for a moment does the same.
+    """
+    flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+    if _is_topmost(handle):
+        win32gui.SetWindowPos(handle, win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
+        return
+    topmost: list[int] = []
+
+    def find(window: int, _: object) -> bool:
+        if win32gui.GetWindow(window, win32con.GW_OWNER) == handle and _is_topmost(window):
+            topmost.append(window)
+        return True
+
+    win32gui.EnumWindows(find, None)
+    for order in (win32con.HWND_TOPMOST, win32con.HWND_NOTOPMOST):
+        win32gui.SetWindowPos(handle, order, 0, 0, 0, 0, flags)
+    # Windows changes those that it owns too, such as its menus.
+    for window in reversed(topmost):
+        flags |= win32con.SWP_NOOWNERZORDER
+        win32gui.SetWindowPos(window, win32con.HWND_TOPMOST, 0, 0, 0, 0, flags)
 
 
 def focused_window(handle: int) -> int:
