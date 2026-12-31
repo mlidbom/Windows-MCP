@@ -46,6 +46,19 @@ _LEFT_KEYS = {
     win32con.VK_CONTROL: win32con.VK_LCONTROL,
     win32con.VK_MENU: win32con.VK_LMENU,
 }
+#: The modifier keys and mouse buttons, which change what a click or key means.
+_HOLDABLE_KEYS = (
+    *_LEFT_KEYS,
+    *_LEFT_KEYS.values(),
+    win32con.VK_RSHIFT,
+    win32con.VK_RCONTROL,
+    win32con.VK_RMENU,
+    win32con.VK_LWIN,
+    win32con.VK_RWIN,
+    win32con.VK_LBUTTON,
+    win32con.VK_RBUTTON,
+    win32con.VK_MBUTTON,
+)
 #: Button: message when it goes down, when it goes up, for the second click, and its flag.
 _BUTTONS = {
     "left": (
@@ -196,10 +209,12 @@ def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
         second = down  # Windows sends the message for a second click only to those that want it.
     # Without a pause: a window that asks to be told when the pointer leaves is told so at once,
     # because the real pointer is elsewhere, and may then drop the click.
-    _post(control, win32con.WM_MOUSEMOVE, 0, inside)
-    for index in range(clicks):
-        _post(control, second if index % 2 else down, held, inside)
-        _post(control, up, 0, inside)
+    settle(handle)  # The state of the keys has to change after what was posted before.
+    with _only_held(handle, (), messages=1 + 2 * clicks):
+        _post(control, win32con.WM_MOUSEMOVE, 0, inside)
+        for index in range(clicks):
+            _post(control, second if index % 2 else down, held, inside)
+            _post(control, up, 0, inside)
 
 
 def scroll(handle: int, x: int, y: int, direction: str, times: int) -> None:
@@ -208,8 +223,10 @@ def scroll(handle: int, x: int, y: int, direction: str, times: int) -> None:
     delta = _WHEEL_DELTA if direction in ("up", "right") else -_WHEEL_DELTA
     with _as_seen_by(handle, x, y) as place:
         control = _control_at(handle, place)
-    for _ in range(times):
-        _post(control, message, _pack(0, delta), _pack(*place))
+    settle(handle)
+    with _only_held(handle, (), messages=times):
+        for _ in range(times):
+            _post(control, message, _pack(0, delta), _pack(*place))
 
 
 def _threads_info(handle: int) -> _GuiThreadInfo:
@@ -248,26 +265,27 @@ def focused_window(handle: int) -> int:
 
 
 @contextmanager
-def _held_down(handle: int, keys: Sequence[int], messages: int) -> Iterator[None]:
-    """Let a program see keys as held down, which it reads from its own state of the keyboard.
+def _only_held(handle: int, keys: Sequence[int], messages: int) -> Iterator[None]:
+    """Let a program see exactly these keys as held down, for the messages posted meanwhile.
 
-    They stay down until it has handled the *messages* that are posted meanwhile.
+    A program reads that from its own state of the keyboard, which posted messages do not change.
+    That state can also hold a key that nobody pressed for this program, and a click would then
+    count as Ctrl+click. The keys stay as they are set until it has handled the *messages*.
     """
-    if not keys:
-        yield
-        return
     with _shared_input(handle):
-        before = (ctypes.c_ubyte * 256)()
-        _user32.GetKeyboardState(before)
-        pressed = (ctypes.c_ubyte * 256)(*before)
+        state = (ctypes.c_ubyte * 256)()
+        _user32.GetKeyboardState(state)
+        for key in _HOLDABLE_KEYS:
+            state[key] = 0
+        released = (ctypes.c_ubyte * 256)(*state)
         for key in keys:
-            pressed[key] = pressed[_LEFT_KEYS.get(key, key)] = 0x80
-        _user32.SetKeyboardState(pressed)
+            state[key] = state[_LEFT_KEYS.get(key, key)] = 0x80
+        _user32.SetKeyboardState(state)
         try:
             yield
             settle(handle, messages)
         finally:
-            _user32.SetKeyboardState(before)
+            _user32.SetKeyboardState(released)
 
 
 def _post_key(handle: int, key: int, *, down: bool, extended: bool, alt: bool) -> None:
@@ -284,7 +302,7 @@ def press(handle: int, key: int, held: Sequence[int] = (), *, extended: bool = F
     keys = (*held, key)
     alt = win32con.VK_MENU in keys and win32con.VK_CONTROL not in keys
     settle(handle)  # The state of the keys has to change after what was posted before.
-    with _held_down(handle, held, messages=2 * len(keys)):
+    with _only_held(handle, held, messages=2 * len(keys)):
         for it in keys:
             _post_key(handle, it, down=True, extended=extended and it == key, alt=alt)
         for it in reversed(keys):

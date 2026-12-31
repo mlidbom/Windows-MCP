@@ -160,7 +160,6 @@ class HiddenDesktop(Desktop):
         if window == self._selected().handle:
             posted_input.activate(window)
         posted_input.click(window, x, y, button, clicks)
-        posted_input.settle(window, 1 + 2 * clicks)
         return ""
 
     def _click_title_bar(self, window: int, part: int, button: str, clicks: int) -> None:
@@ -191,7 +190,6 @@ class HiddenDesktop(Desktop):
         x, y = loc
         window = self._window_at(x, y)
         posted_input.scroll(window, x, y, direction, wheel_times)
-        posted_input.settle(window, wheel_times)
 
     def shortcut(self, shortcut: str) -> None:
         *held, key = _shortcut_to_vks(shortcut)

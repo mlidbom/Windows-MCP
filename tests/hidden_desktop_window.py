@@ -3,6 +3,7 @@
 It writes what happens to it to the log file, one JSON list per line.
 """
 
+import ctypes
 import json
 import os
 import sys
@@ -16,12 +17,10 @@ BUTTON, FIELD, LIST, NOTES, CHOICE, MENU_ITEM, DIALOG_BUTTON = 101, 102, 103, 10
 TITLE = "Hidden desktop test window"
 LIST_ROWS = 200
 
-_log = open(sys.argv[1], "a", encoding="utf-8")
-
 
 def record(*event: object) -> None:
-    _log.write(json.dumps(event) + "\n")
-    _log.flush()
+    with open(sys.argv[1], "a", encoding="utf-8") as log:
+        log.write(json.dumps(event) + "\n")
 
 
 class TestWindow:
@@ -104,27 +103,33 @@ class TestWindow:
             self._open_menu(*win32gui.GetCursorPos() if lparam == -1 else self._point(lparam))
             return 0
         if message in (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) and window == self.main:
-            held = [
-                name
-                for name, key in (("ctrl", win32con.VK_CONTROL), ("shift", win32con.VK_SHIFT))
-                if win32api.GetKeyState(key) < 0
-            ]
-            record("key", wparam, held)
+            record("key", wparam, self._held_keys())
             if wparam == win32con.VK_F2:
                 self._open_dialog()
             elif wparam == win32con.VK_F7:
                 self.slow = not self.slow
+            elif wparam == win32con.VK_F8:
+                # Ctrl counts as held down in this program, without a message that says so.
+                state = (ctypes.c_ubyte * 256)()
+                state[win32con.VK_CONTROL] = state[win32con.VK_LCONTROL] = 0x80
+                ctypes.windll.user32.SetKeyboardState(state)
             elif self.slow:
                 time.sleep(0.2)
             return 0
         if message == win32con.WM_LBUTTONDOWN and window == self.main:
             win32gui.SetFocus(self.main)
-            record("background clicked", self.main == win32gui.GetActiveWindow())
+            active = self.main == win32gui.GetActiveWindow()
+            record("background clicked", active, self._held_keys())
             return 0
         if message == win32con.WM_CLOSE:
             record("closing", win32gui.GetWindowText(window))
             return 0  # It stays open for the other tests.
         return win32gui.DefWindowProc(window, message, wparam, lparam)
+
+    @staticmethod
+    def _held_keys() -> list[str]:
+        keys = (("ctrl", win32con.VK_CONTROL), ("shift", win32con.VK_SHIFT))
+        return [name for name, key in keys if win32api.GetKeyState(key) < 0]
 
     @staticmethod
     def _point(lparam: int) -> tuple[int, int]:

@@ -399,6 +399,20 @@ class TestInput:
 
         window.wait_for("key", win32con.VK_F6, [], after=before)
 
+    def test_a_key_that_was_not_pressed_here_does_not_count(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        use("Click", loc=background_of(window))
+        use("Shortcut", shortcut="f8")
+        before = len(window.events())
+
+        use("Click", loc=background_of(window))
+        window.wait_for("background clicked", True, [], after=before)
+
+        use("Shortcut", shortcut="f8")
+        use("Shortcut", shortcut="f6")
+        window.wait_for("key", win32con.VK_F6, [], after=before)
+
     def test_a_window_behind_a_dialog_gets_no_input(
         self, use: Callable, server: Server, window: RunningWindow
     ) -> None:

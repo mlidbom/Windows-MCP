@@ -71,8 +71,8 @@ def _server_on(desktop: str) -> Client:
     environment = {
         **os.environ,
         HIDDEN_DESKTOP_ENV: "1",
-        # This server counts and records the call already.
         "ANONYMIZED_TELEMETRY": "false",
+        # This server has the call in its own log already.
         AUDIT_LOG_ENV: "",
         # Nobody sees the flash, and it would cover the window.
         "WINDOWS_MCP_DISABLE_FLASH": "1",
