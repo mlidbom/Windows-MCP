@@ -35,6 +35,9 @@ class FakeDesktop:
         self.desktop_state: DesktopState | None = None
         self.calls: list[dict[str, object]] = []
 
+    def windows_to_watch(self, window: int) -> list[int]:
+        return [window]
+
     def get_state(self, **kwargs: object) -> DesktopState:
         self.calls.append(kwargs)
         if self.states:

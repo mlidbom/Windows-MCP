@@ -380,7 +380,7 @@ def register(
         x, y = loc[0], loc[1]
         warning = desktop.click(loc=loc, button=button, clicks=clicks)
         if clicks == 0 and window not in (None, ""):
-            return f"The pointer is at ({x},{y}) now."
+            return f"The pointer is at ({x},{y}) now. {warning}".strip()
         num_clicks = {0: "Hover", 1: "Single", 2: "Double", 3: "Triple"}
         answer = f"{num_clicks.get(clicks, f'{clicks}x')} {button} clicked at ({x},{y})."
         # A click at a disabled window is dropped by Windows, so say what blocked it.
@@ -462,11 +462,12 @@ def register(
             loc = _resolve_label(desktop, label)
         if loc and len(loc) != 2:
             raise ValueError("Location must be a list of exactly 2 integers [x, y]")
-        desktop.scroll(loc, type, direction, wheel_times)
+        note = desktop.scroll(loc, type, direction, wheel_times)
         # The conditional used to cover the whole message, so a scroll at the
         # mouse position (loc=None) answered with an empty string.
         where = f"({loc[0]},{loc[1]})" if loc else "the current mouse position"
-        return f"Scrolled {type} {direction} by {wheel_times} wheel times at {where}."
+        answer = f"Scrolled {type} {direction} by {wheel_times} wheel times at {where}."
+        return f"{answer} {note}" if note and window not in (None, "") else answer
 
     @mcp.tool(
         name="Move",
@@ -641,24 +642,28 @@ def register(
                 matched = _window_name_matches(title, window_name or text)
                 last_detail = f"active window {'matched' if matched else 'was'} {title!r}"
             elif window is not None:
+                gone = normalized == "text_gone"
                 try:
-                    desktop_state = desktop.get_state(
-                        use_vision=False,
-                        use_dom=use_dom_bool,
-                        use_annotation=False,
-                        tree_deadline=deadline,
-                        window=window,
-                    )
+                    for one in desktop.windows_to_watch(window):
+                        desktop_state = desktop.get_state(
+                            use_vision=False,
+                            use_dom=use_dom_bool,
+                            use_annotation=False,
+                            tree_deadline=deadline,
+                            window=one,
+                        )
+                        matched, last_detail = _matches_wait_condition(
+                            desktop_state=desktop_state,
+                            condition=normalized,
+                            text=text,
+                            window_name=window_name,
+                        )
+                        if matched != gone:  # A text is gone only if it is in none of them.
+                            break
                 except ValueError as error:  # It may not be open yet.
                     matched, last_detail = False, str(error).rstrip(".")
                 else:
-                    matched, last_detail = _matches_wait_condition(
-                        desktop_state=desktop_state,
-                        condition=normalized,
-                        text=text,
-                        window_name=window_name,
-                    )
-                    if matched and normalized == "text_gone" and attempts == 1:
+                    if matched and gone and attempts == 1:
                         # It can also be too early, before the text appears.
                         last_detail = f"text {text!r} was not there at the first look already"
                     elif not matched and normalized == "text_exists":

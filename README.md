@@ -1135,11 +1135,12 @@ someone works at the computer. This is not one of the virtual desktops of Task V
 ```
 
 - `window` takes the same values as in [Capturing one window](#capturing-one-window). Input goes only to that window and
-  its open menus. A dialog is a window of its own.
+  its open menus.
 - A click brings the window to the front first. If another window still covers the place, such as one that the
   window owns, nothing is clicked, and the error names the one in front.
-- If `window` is a process ID or name, `Shortcut` sends the keys to the active window of that program, such as a dialog
-  or a menu in a window of its own. The answer names it.
+- If `window` is a process ID or name, and a dialog blocks the main window of that program, the dialog is used. `Shortcut`
+  sends the keys to whichever window is active, also to a menu in a window of its own. The answer names it. `WaitFor` looks
+  at the dialog and at the window behind it.
 - When the active window closes or hides itself, the next one of the program becomes active, as on the desktop that is
   shown. If that happens between two calls, the second one makes up for it.
 - Nothing appears on the screen, and the mouse, keyboard, focus and clipboard of the user are left alone. The

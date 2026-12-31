@@ -124,9 +124,10 @@ class HiddenDesktop(Desktop):
     def select_window(self, window: int | str, for_keys: bool = False) -> None:
         """Choose the window that the next input goes to.
 
-        Keys go to the active window of a program, as those of a person do, if *window* names the
-        program and not one of its windows. Making the main window active could close that one, such
-        as a menu in a window of its own.
+        If *window* names a program and not one of its windows, that is not always its main window.
+        A dialog that blocks this one is used instead. Keys go to the active window, as those of a
+        person do. Making the main window active could close that one, such as a menu in a window
+        of its own.
 
         Raises:
             ValueError: If there is no such window or it takes no input now. The message says why.
@@ -146,8 +147,11 @@ class HiddenDesktop(Desktop):
             )
         self._thread = posted_input.thread_of(target.handle)
         self._keep_one_active()
-        if for_keys and _names_program(window, target):
-            target = self._active_window_of(target, windows)
+        if _names_program(window, target):
+            if for_keys:
+                target = self._active_window_of(target, windows)
+            else:
+                target = self._dialog_of(target, windows) or target
         name = f"'{target.title or target.process_name}'"
         if target.status == Status.MINIMIZED:
             raise ValueError(f"The window {name} is minimized. Nothing was sent to it.")
@@ -168,6 +172,38 @@ class HiddenDesktop(Desktop):
             title = win32gui.GetWindowText(dialog)
             by = f" by the dialog '{title}'. Use window={dialog} for the dialog"
         return f"The window '{window.title or window.process_name}' is disabled{by}."
+
+    def _dialog_of(self, window: WindowInfo, windows: list[WindowInfo]) -> WindowInfo | None:
+        """The dialog that a person has to use before a window, or None."""
+        if win32gui.IsWindowEnabled(window.handle):
+            return None
+        # The active one comes first: a dialog can have opened another one.
+        dialog = self._active_window_of(window, windows).handle
+        if not win32gui.IsWindowEnabled(dialog):
+            dialog = win32gui.GetWindow(window.handle, win32con.GW_ENABLEDPOPUP)
+        return next((it for it in windows if it.handle == dialog != window.handle), None)
+
+    def windows_to_watch(self, window: int | str) -> list[int]:
+        """The windows in which WaitFor looks: the one that is named, and a dialog that blocks it.
+
+        Raises:
+            ValueError: If there is no such window.
+        """
+        windows = self._list_windows()
+        matches = win32_windows.find_windows(window, windows)
+        if not matches:
+            raise ValueError(f"No window found for {window!r}")
+        dialog = None
+        if _names_program(window, matches[0]):
+            dialog = self._dialog_of(matches[0], windows)
+        return [it.handle for it in (matches[0], dialog) if it]
+
+    def _note_on_other_window(self) -> str:
+        """Say which window gets the input, if it is not the main one of the program."""
+        target = self._selected()
+        if target.handle == self._main.handle:
+            return ""
+        return f"It went to the active window, {_title_of(target.handle)} (window={target.handle})."
 
     @staticmethod
     def _active_window_of(window: WindowInfo, windows: list[WindowInfo]) -> WindowInfo:
@@ -285,13 +321,25 @@ class HiddenDesktop(Desktop):
 
     def _get_window_state(self, target: int | str, **options: Any) -> DesktopState:
         self._in_program.load()
-        if matches := win32_windows.find_windows(target, self._list_windows()):
+        windows = self._list_windows()
+        note = ""
+        if matches := win32_windows.find_windows(target, windows):
             self._thread = posted_input.thread_of(matches[0].handle)
             self._keep_one_active()
             if options.get("use_dom") and not Browser.has_process(matches[0].process_name):
                 # That reads only the pages of browsers. A page in a web view is read without it.
                 options["use_dom"] = False
+            if _names_program(target, matches[0]):
+                if dialog := self._dialog_of(matches[0], windows):
+                    note = (
+                        f"This is the dialog {_title_of(dialog.handle)}. Until it is closed, nothing "
+                        f"else in the program can be used, such as '{matches[0].title}' "
+                        f"(window={matches[0].handle})."
+                    )
+                    target = dialog.handle
         state = super()._get_window_state(target, **options)
+        if note:
+            state.capture_notes.append(note)
         if disabled := self._why_disabled(state.captured_window):
             state.capture_notes.append(disabled)
         return state
@@ -308,6 +356,7 @@ class HiddenDesktop(Desktop):
 
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         x, y = loc
+        note = self._note_on_other_window()  # The click can close it, so read its title now.
         self._close_tooltip(x, y)
         window = self._window_at(x, y)
         if window == self._selected().handle:
@@ -319,7 +368,11 @@ class HiddenDesktop(Desktop):
         else:
             posted_input.click(window, x, y, button, clicks)
         self._keep_one_active()
-        return ""
+        return note
+
+    def type(self, *arguments: Any, **options: Any) -> str:
+        note = self._note_on_other_window()
+        return f"{super().type(*arguments, **options)} {note}".strip()
 
     def _click_title_bar(self, window: int, part: int, button: str, clicks: int) -> None:
         command = _TITLE_BAR_COMMANDS.get(part)
@@ -339,7 +392,7 @@ class HiddenDesktop(Desktop):
         type: Literal["horizontal", "vertical"] = "vertical",
         direction: Literal["up", "down", "left", "right"] = "down",
         wheel_times: int = 1,
-    ) -> None:
+    ) -> str:
         if direction not in (("up", "down") if type == "vertical" else ("left", "right")):
             raise ValueError(f"Invalid direction for {type} scrolling: {direction}")
         if wheel_times < 1:
@@ -351,6 +404,7 @@ class HiddenDesktop(Desktop):
         window = self._window_at(x, y)
         self._uncover(x, y)
         posted_input.scroll(window, x, y, direction, wheel_times)
+        return self._note_on_other_window()
 
     def shortcut(self, shortcut: str) -> str:
         *held, key = _shortcut_to_vks(shortcut)
@@ -364,11 +418,7 @@ class HiddenDesktop(Desktop):
                 f"{shortcut} is handled by Windows itself, only on the desktop that is shown. "
                 "Nothing was pressed."
             )
-        target = self._selected()
-        note = ""
-        if target.handle != self._main.handle:  # The key can close it, so read its title now.
-            title = _title_of(target.handle)
-            note = f"It went to the active window, {title} (window={target.handle})."
+        note = self._note_on_other_window()
         self._press(key, held)
         return note
 

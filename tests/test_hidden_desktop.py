@@ -604,27 +604,68 @@ class TestInput:
         use("Shortcut", shortcut="f6")
         window.wait_for("key", win32con.VK_F6, [], after=before)
 
-    def test_a_window_behind_a_dialog_gets_no_input(
-        self, use: Callable, server: Server, window: RunningWindow
-    ) -> None:
-        button = place_of(window, window_program.BUTTON)
+    @pytest.fixture
+    def dialog(self, use: Callable, window: RunningWindow) -> Iterator[int]:
+        """An open dialog, which blocks the main window."""
         use("Click", loc=background_of(window))
+        before = len(window.events())
         use("Shortcut", shortcut="f2")
-        dialog = window.wait_for("dialog opened")[1]
+        dialog = window.wait_for("dialog opened", after=before)[1]
+        yield dialog
+        if on_desktop(lambda: win32gui.IsWindow(dialog)):
+            use("Click", window=dialog, loc=place_of(window, window_program.DIALOG_BUTTON, dialog))
+        window.wait_for("dialog closed", after=before)
+
+    def test_a_window_behind_a_dialog_gets_no_input(
+        self, server: Server, window: RunningWindow, dialog: int
+    ) -> None:
         before = len(window.events())
 
         succeeded, text = server.call(
-            "Click", desktop=DESKTOP, window=window.process_id, loc=button
+            "Click",
+            desktop=DESKTOP,
+            window=window.handle,
+            loc=place_of(window, window_program.BUTTON),
         )
 
         assert not succeeded
         assert "disabled by the dialog 'Really?'" in text
-        assert f"Use window={dialog} for the dialog" in use("Snapshot")
+        assert f"Use window={dialog} for the dialog" in text
+        shown = server.call("Snapshot", desktop=DESKTOP, window=window.handle)[1]
+        assert f"Use window={dialog} for the dialog" in shown
         assert window.events()[before:] == []
 
-        assert f"window={dialog}" in text
-        use("Click", window=dialog, loc=place_of(window, window_program.DIALOG_BUTTON, dialog))
+    def test_an_open_dialog_is_used_for_its_program(
+        self, use: Callable, window: RunningWindow, dialog: int
+    ) -> None:
+        before = len(window.events())
+
+        shown = use("Snapshot")
+        answer = use("Click", label=int(re.search(r'#(\d+)\][^\n]*button "Yes"', shown)[1]))
+
+        assert "This is the dialog 'Really?'" in shown
+        assert f"(window={window.handle})" in shown
+        assert f"It went to the active window, 'Really?' (window={dialog})." in answer
         window.wait_for("dialog closed", after=before)
+        assert 'button "Press me"' in use("Snapshot")
+
+    def test_wait_for_looks_at_a_dialog_and_the_window_behind_it(
+        self, use: Callable, server: Server, window: RunningWindow, dialog: int
+    ) -> None:
+        use("WaitFor", condition="element_exists", text="Yes")
+        use("WaitFor", condition="text_exists", text=window_program.TEXT)
+
+        succeeded, text = server.call(
+            "WaitFor",
+            desktop=DESKTOP,
+            window=window.process_id,
+            condition="text_gone",
+            text=window_program.TEXT,
+            timeout=0.3,
+        )
+
+        assert not succeeded
+        assert "was still there" in text
 
     @pytest.fixture
     def open_window(
@@ -768,19 +809,10 @@ class TestInput:
         window.wait_for("key", win32con.VK_F6, [], after=before)
         assert answer == "Pressed f6."
 
-    def test_keys_for_the_program_go_to_a_dialog(
-        self, use: Callable, window: RunningWindow
-    ) -> None:
-        use("Click", loc=background_of(window))
-        before = len(window.events())
-        use("Shortcut", shortcut="f2")
-        dialog = window.wait_for("dialog opened", after=before)[1]
-
+    def test_keys_for_the_program_go_to_a_dialog(self, use: Callable, dialog: int) -> None:
         answer = use("Shortcut", shortcut="f6")
 
         assert f"'Really?' (window={dialog})" in answer
-        use("Click", window=dialog, loc=place_of(window, window_program.DIALOG_BUTTON, dialog))
-        window.wait_for("dialog closed", after=before)
 
     def test_wait_for_a_text_that_goes_and_one_that_comes(
         self, use: Callable, window: RunningWindow
