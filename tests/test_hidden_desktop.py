@@ -449,6 +449,16 @@ def test_input_to_a_window_needs_a_hidden_desktop(
     assert "window works only together with desktop" in text
 
 
+def test_a_hidden_desktop_needs_no_control_of_the_shown_one() -> None:
+    from windows_mcp.__main__ import _build_mcp
+    from windows_mcp.tools.control_notifications import ControlToolGate
+    from windows_mcp.tools.hidden_desktop import HiddenDesktopMiddleware
+
+    kinds = [type(middleware) for middleware in _build_mcp().middleware]
+
+    assert kinds.index(HiddenDesktopMiddleware) < kinds.index(ControlToolGate)
+
+
 def test_a_missing_desktop_is_not_created(server: Server) -> None:
     server.call("Snapshot", desktop="no-such-desktop", window=1)
 
