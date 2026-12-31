@@ -36,11 +36,20 @@ __all__ = ["HIDDEN_DESKTOP_ENV", "HIDDEN_DESKTOP_TOOLS", "HiddenDesktopMiddlewar
 #: Set to 1 for a server that serves a hidden desktop, by the server that starts it.
 HIDDEN_DESKTOP_ENV = "WINDOWS_MCP_ON_HIDDEN_DESKTOP"
 #: The tools that take a desktop.
-HIDDEN_DESKTOP_TOOLS = ("Snapshot", "Screenshot", "Click", "Type", "Scroll", "Shortcut")
+HIDDEN_DESKTOP_TOOLS = (
+    "Snapshot",
+    "Screenshot",
+    "Click",
+    "Type",
+    "Scroll",
+    "Shortcut",
+    "WaitFor",
+)
 #: A server that got no call for this long is ended. The next call starts another.
 _IDLE_SECONDS = 600.0
 _START_TIMEOUT = 60.0
-_CALL_TIMEOUT = 120.0
+#: Longer than WaitFor can take.
+_CALL_TIMEOUT = 140.0
 
 
 def _check_desktop(name: str) -> None:

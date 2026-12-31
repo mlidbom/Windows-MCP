@@ -21,7 +21,7 @@ import win32gui
 BUTTON, FIELD, LIST, NOTES, CHOICE, PAGE = 101, 102, 103, 104, 105, 106
 MENU_ITEM, DIALOG_BUTTON = 201, 301
 TITLE = "Hidden desktop test window"
-TEXT = "200 rows"
+TEXT, WORKING = "200 rows", "Searching..."
 #: Set to that of Windows Forms to be taken for such a program.
 CLASS_PREFIX_ENV = "HIDDEN_DESKTOP_TEST_CLASS_PREFIX"
 CLASS_PREFIX = os.environ.get(CLASS_PREFIX_ENV, "")
@@ -54,7 +54,7 @@ class TestWindow:
             "LISTBOX", "Rows", LIST, (20, 190, 200, 200), win32con.WS_VSCROLL | win32con.LBS_NOTIFY
         )
         self._child("COMBOBOX", "", CHOICE, (240, 190, 160, 200), win32con.CBS_DROPDOWNLIST)
-        self._child("STATIC", TEXT, 0, (240, 330, 180, 20))
+        self.text = self._child("STATIC", TEXT, 0, (240, 330, 180, 20))
         # Avalonia puts a web view inside such a window.
         self._child("STATIC", "", PAGE, (430, 20, 60, 60), extended=win32con.WS_EX_TRANSPARENT)
         for row in range(LIST_ROWS):
@@ -181,6 +181,10 @@ class TestWindow:
         if message == win32con.WM_ACTIVATE and window == self.main:
             if win32api.LOWORD(wparam) == win32con.WA_INACTIVE:
                 self._close_menu("menu closed")
+        if message == win32con.WM_TIMER:
+            ctypes.windll.user32.KillTimer(window, 1)
+            win32gui.SetWindowText(self.text, TEXT)
+            return 0
         if message == win32con.WM_CONTEXTMENU and window == self.main:
             self._open_menu(*win32gui.GetCursorPos() if lparam == -1 else self._point(lparam))
             return 0
@@ -192,6 +196,9 @@ class TestWindow:
                 self._open_palette()
             elif wparam == win32con.VK_F4:
                 self._open_second()
+            elif wparam == win32con.VK_F11:
+                win32gui.SetWindowText(self.text, WORKING)
+                ctypes.windll.user32.SetTimer(self.main, 1, 700, None)
             elif wparam == win32con.VK_F9:
                 self._open_menu_of_its_own()
             elif wparam == win32con.VK_F7:

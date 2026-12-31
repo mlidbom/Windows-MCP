@@ -766,6 +766,51 @@ class TestInput:
         use("Click", window=dialog, loc=place_of(window, window_program.DIALOG_BUTTON, dialog))
         window.wait_for("dialog closed", after=before)
 
+    def test_wait_for_a_text_that_goes_and_one_that_comes(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        use("Click", loc=background_of(window))
+        use("Shortcut", shortcut="f11")
+        use("WaitFor", condition="text_exists", text=window_program.WORKING)
+
+        gone = use("WaitFor", condition="text_gone", text=window_program.WORKING)
+        there = use("WaitFor", condition="text_exists", text=window_program.TEXT)
+
+        assert "'Searching...' was gone" in gone
+        assert "after 1 attempt" not in gone
+        assert "1 attempt" in there
+
+    def test_wait_for_the_active_window(
+        self, use: Callable, server: Server, window: RunningWindow, open_window: Callable
+    ) -> None:
+        open_window("f4", "second opened")
+
+        use("WaitFor", condition="active_window", text=window_program.SECOND)
+        succeeded, text = server.call(
+            "WaitFor",
+            desktop=DESKTOP,
+            window=window.process_id,
+            condition="active_window",
+            text=window_program.TITLE,
+            timeout=0.3,
+        )
+
+        assert not succeeded
+        assert f"active window was '{window_program.SECOND}'" in text
+
+    def test_wait_for_says_why_it_saw_nothing(self, server: Server, window: RunningWindow) -> None:
+        succeeded, text = server.call(
+            "WaitFor",
+            desktop=DESKTOP,
+            window="no such window",
+            condition="text_gone",
+            text="anything",
+            timeout=0.3,
+        )
+
+        assert not succeeded
+        assert "No window found for 'no such window'" in text
+
     def test_a_place_outside_the_window_is_refused(
         self, server: Server, window: RunningWindow
     ) -> None:
@@ -784,6 +829,7 @@ class TestInput:
         ("Type", {"loc": [1, 1], "text": "x"}),
         ("Scroll", {"loc": [1, 1]}),
         ("Shortcut", {"shortcut": "f5"}),
+        ("WaitFor", {"condition": "text_exists", "text": "x"}),
     ],
 )
 def test_input_to_a_window_needs_a_hidden_desktop(

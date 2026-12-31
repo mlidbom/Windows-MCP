@@ -24,6 +24,7 @@ from pydantic import Field
 
 WaitForCondition = Literal[
     "text_exists",
+    "text_gone",
     "active_window",
     "window_exists",
     "window_closed",
@@ -208,6 +209,18 @@ def _matches_wait_condition(
                 return True, f"text {text!r} appeared"
         return False, f"text {text!r} was absent"
 
+    if condition == "text_gone":
+        tree_state = getattr(desktop_state, "tree_state", None)
+        if tree_state is None or (
+            tree_state.truncated or tree_state.timed_out or tree_state.failed_handles
+        ):
+            # It can be in the part that is missing.
+            return False, f"text {text!r} was not found, but not all of the UI could be read"
+        for source in _iter_text_sources(desktop_state, window_name):
+            if _text_matches(source, text):
+                return False, f"text {text!r} was still there"
+        return True, f"text {text!r} was gone"
+
     if condition == "active_window":
         expected = window_name or text
         active_window = getattr(desktop_state, "active_window", None)
@@ -268,6 +281,7 @@ def _validate_wait_for_args(
     normalized = condition.strip().lower().replace("-", "_")
     aliases = {
         "text": "text_exists",
+        "gone": "text_gone",
         "window": "active_window",
         "window_open": "window_exists",
         "window_gone": "window_closed",
@@ -278,6 +292,7 @@ def _validate_wait_for_args(
     normalized = aliases.get(normalized, normalized)
     valid_conditions = {
         "text_exists",
+        "text_gone",
         "active_window",
         "window_exists",
         "window_closed",
@@ -287,7 +302,7 @@ def _validate_wait_for_args(
     }
     if normalized not in valid_conditions:
         raise ValueError(
-            "condition must be one of: text_exists, active_window, window_exists, "
+            "condition must be one of: text_exists, text_gone, active_window, window_exists, "
             "window_closed, element_exists, element_enabled, focused_element"
         )
 
@@ -296,8 +311,8 @@ def _validate_wait_for_args(
     if interval <= 0 or interval > 5:
         raise ValueError("interval must be greater than 0 and at most 5 seconds")
 
-    if normalized == "text_exists" and not text:
-        raise ValueError("text is required when condition is text_exists")
+    if normalized in {"text_exists", "text_gone"} and not text:
+        raise ValueError(f"text is required when condition is {normalized}")
     if normalized == "active_window" and not (text or window_name):
         raise ValueError("text or window_name is required when condition is active_window")
     if normalized in _WINDOW_TITLE_CONDITIONS and not (text or window_name):
@@ -556,7 +571,7 @@ def register(
     @mcp.tool(
         name="WaitFor",
         description=(
-            "Poll the accessibility tree until a condition holds: text_exists, active_window, window_exists, window_closed, element_exists, element_enabled or focused_element. window_exists and window_closed match the title of any visible top-level window, dialogs and message boxes included. Provide text and/or window_name depending on the condition. Set use_dom=True for the text of a web page. Prefer this over repeated Snapshot calls while waiting."
+            "Poll the accessibility tree until a condition holds: text_exists, text_gone, active_window, window_exists, window_closed, element_exists, element_enabled or focused_element. window_exists and window_closed match the title of any visible top-level window, dialogs and message boxes included. Provide text and/or window_name depending on the condition. Set use_dom=True for the text of a web page. Prefer this over repeated Snapshot calls while waiting. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it looks at that window there. text_gone is useful there for a text such as a progress message."
         ),
         annotations=ToolAnnotations(
             title="WaitFor",
@@ -574,6 +589,8 @@ def register(
         timeout: float = 10.0,
         interval: float = 0.25,
         use_dom: bool | str = False,
+        window: int | str | None = None,
+        desktop: str | None = None,
         ctx: Context = None,
     ) -> str:
         normalized = _validate_wait_for_args(
@@ -584,6 +601,10 @@ def register(
             interval=interval,
         )
         desktop = get_desktop()
+        if window in (None, ""):
+            window = None
+        elif not desktop.uses_one_window:
+            desktop.select_window(window)  # It says why that is not possible.
         use_dom_bool = _as_bool(use_dom, "use_dom")
         started_at = time.monotonic()
         deadline = started_at + timeout
@@ -598,10 +619,33 @@ def register(
                 matched, last_detail = _matches_window_title_condition(
                     desktop.visible_window_titles(), normalized, window_name or text
                 )
+            elif window is not None and normalized == "active_window":
+                title = desktop.active_window_title(window)
+                matched = _window_name_matches(title, window_name or text)
+                last_detail = f"active window {'matched' if matched else 'was'} {title!r}"
+            elif window is not None:
+                try:
+                    desktop_state = desktop.get_state(
+                        use_vision=False,
+                        use_dom=use_dom_bool,
+                        use_annotation=False,
+                        tree_deadline=deadline,
+                        window=window,
+                    )
+                except ValueError as error:  # It may not be open yet.
+                    matched, last_detail = False, str(error).rstrip(".")
+                else:
+                    matched, last_detail = _matches_wait_condition(
+                        desktop_state=desktop_state,
+                        condition=normalized,
+                        text=text,
+                        window_name=window_name,
+                    )
             else:
                 scope_window_name = None
                 if window_name and normalized in {
                     "text_exists",
+                    "text_gone",
                     "element_exists",
                     "element_enabled",
                     "focused_element",

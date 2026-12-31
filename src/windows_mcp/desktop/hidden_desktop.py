@@ -81,6 +81,7 @@ def _names_program(name: int | str, window: WindowInfo) -> bool:
 class HiddenDesktop(Desktop):
     """Reads and uses one window at a time on a desktop that nobody sees."""
 
+    uses_one_window = True
     # Every text is sent at once: characters that are posted do not get lost.
     _LONG_TEXT_PASTE_THRESHOLD = 1
 
@@ -168,6 +169,12 @@ class HiddenDesktop(Desktop):
         # Too small for the list of windows.
         title, class_name = win32gui.GetWindowText(active), win32gui.GetClassName(active)
         return replace(window, handle=active, title=title, class_name=class_name)
+
+    def active_window_title(self, window: int | str) -> str:
+        """The title of the active window of a program, or "" if it has none."""
+        windows = self._list_windows()
+        matches = win32_windows.find_windows(window, windows)
+        return self._active_window_of(matches[0], windows).title if matches else ""
 
     def _selected(self) -> WindowInfo:
         if self._target is None:

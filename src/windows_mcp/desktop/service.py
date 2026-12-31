@@ -1767,6 +1767,9 @@ class Desktop:
             owner.record_step_current()
         return " ".join(note for note in notes if note)
 
+    #: Whether window= chooses the window for input and for WaitFor (see HiddenDesktop).
+    uses_one_window = False
+
     def select_window(self, window: int | str, for_keys: bool = False) -> None:
         """Choose the window for the next input. Only HiddenDesktop sends input to one window."""
         raise ValueError(

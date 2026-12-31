@@ -127,6 +127,21 @@ def test_wait_for_text_polls_until_dom_text_appears() -> None:
     assert desktop.calls[0]["use_vision"] is False
 
 
+def test_wait_for_a_text_to_go() -> None:
+    not_all_read = _state()
+    not_all_read.tree_state.truncated = True
+    searching, done = _state(dom_texts=["Searching..."]), _state(dom_texts=["3 rows"])
+    desktop = FakeDesktop([searching, not_all_read, done])
+
+    wait_for = _register_tools(desktop)["WaitFor"]
+    result = asyncio.run(
+        wait_for(condition="text_gone", text="searching", timeout=1, interval=0.001)
+    )
+
+    assert "text 'searching' was gone" in result
+    assert "3 attempt(s)" in result
+
+
 def test_wait_for_active_window_matches_by_window_name() -> None:
     desktop = FakeDesktop([_state(active_window_name="Untitled - Notepad")])
     tools = _register_tools(desktop)
@@ -477,9 +492,7 @@ def test_text_exists_checks_every_window_with_a_matching_title() -> None:
 
 
 def test_text_exists_without_a_window_still_matches_any_window_title() -> None:
-    desktop = FakeDesktop(
-        [_state(active_window_name="Chrome", windows=[_window("Save As")])]
-    )
+    desktop = FakeDesktop([_state(active_window_name="Chrome", windows=[_window("Save As")])])
     tools = _register_tools(desktop)
 
     result = asyncio.run(
