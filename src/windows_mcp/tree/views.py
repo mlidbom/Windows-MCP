@@ -40,6 +40,8 @@ def _node_meta_str(metadata: dict[str, Any]) -> str:
     parts = []
     if metadata.get("has_focused"):
         parts.append("focused")
+    if metadata.get("is_disabled"):
+        parts.append("disabled")
     if metadata.get("is_password"):
         parts.append("password")
     value = metadata.get("value")

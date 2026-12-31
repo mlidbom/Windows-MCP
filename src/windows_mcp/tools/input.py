@@ -240,10 +240,13 @@ def _matches_wait_condition(
         return False, f"active window was {active_name!r}"
 
     if condition in {"element_exists", "element_enabled"}:
+        detail = "matching element was absent"
         for node in _iter_nodes(desktop_state):
             if _node_matches(node, text, window_name):
-                return True, f"element matched {getattr(node, 'name', '')!r}"
-        return False, "matching element was absent"
+                if condition == "element_exists" or not node.metadata.get("is_disabled"):
+                    return True, f"element matched {getattr(node, 'name', '')!r}"
+                detail = f"element {node.name!r} was disabled"
+        return False, detail
 
     if condition == "focused_element":
         for node in _iter_nodes(desktop_state):

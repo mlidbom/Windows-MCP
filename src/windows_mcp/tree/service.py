@@ -104,8 +104,9 @@ if TYPE_CHECKING:
     from windows_mcp.desktop.service import Desktop
 
 class Tree:
-    # Also list the plain texts of windows, for a caller that checks what a program shows. What is
-    # scrolled out of sight is left out then: Avalonia does not report it as off-screen.
+    # Also list the plain texts of windows and the disabled controls, for a caller that checks what a
+    # program shows. What is scrolled out of sight is left out then: Avalonia does not report it as
+    # off-screen.
     lists_texts:bool=False
     # What was listed in the windows before this one, and those of them that hide what they cover.
     # Without texts, neither is looked at.
@@ -738,7 +739,7 @@ class Tree:
 
             if is_visible:
                 is_enabled = node.CachedIsEnabled
-                if is_enabled:
+                if is_enabled or self.lists_texts:
                     # Determine is_keyboard_focusable
                     if control_type_name in set(['EditControl','ButtonControl','CheckBoxControl','RadioButtonControl','TabItemControl','ListItemControl']):
                         is_keyboard_focusable = True
@@ -821,6 +822,8 @@ class Tree:
 
                             metadata:dict[str,Any]={}
                             metadata['has_focused']=is_focused
+                            if not is_enabled:
+                                metadata['is_disabled']=True
                             if accelerator_key:
                                 metadata['shortcut']=accelerator_key
 
@@ -843,7 +846,8 @@ class Tree:
                             except Exception:
                                 pass
 
-                            if isinstance(node,(ButtonControl,CheckBoxControl)):
+                            # A menu item can have a check mark too.
+                            if isinstance(node,(ButtonControl,CheckBoxControl)) or (self.lists_texts and control_type_name=='MenuItemControl'):
                                 try:
                                     toggle_state = node.GetCachedPropertyValue(PropertyId.ToggleToggleStateProperty)
                                     if toggle_state is not None:
@@ -982,6 +986,8 @@ class Tree:
                                 center = bounding_box.get_center()
                                 if not name and not is_browser:
                                     name = self._name_for_unnamed(node, control_type_name)
+                                if not name and self.lists_texts and (metadata.get('is_selected') or control_type_name in ('CheckBoxControl', 'RadioButtonControl')):
+                                    name = '(unnamed)'  # Its state would be missing, as in a table.
                                 # An open menu or tooltip of Avalonia is in the tree of its owner too.
                                 covered = self._is_covered(center)
                                 if covered:

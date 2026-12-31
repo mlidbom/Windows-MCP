@@ -145,6 +145,16 @@ def test_wait_for_a_text_to_go() -> None:
     assert "4 attempt(s)" in result
 
 
+def test_a_disabled_element_exists_but_is_not_enabled() -> None:
+    element = _element("OK")
+    element.metadata["is_disabled"] = True
+    wait_for = _register_tools(FakeDesktop([_state(elements=[element])]))["WaitFor"]
+
+    assert "satisfied" in asyncio.run(wait_for(condition="element_exists", text="OK", timeout=1))
+    with pytest.raises(TimeoutError, match="element 'OK' was disabled"):
+        asyncio.run(wait_for(condition="element_enabled", text="OK", timeout=0.05))
+
+
 def test_wait_for_says_that_a_text_was_never_there() -> None:
     desktop = FakeDesktop([_state(dom_texts=["3 rows"])])
     desktop.uses_one_window = True

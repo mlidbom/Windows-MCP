@@ -3,6 +3,7 @@
 The windows are mocks as in test_tree_page_text.py, and go through the real Tree.get_state().
 """
 
+import re
 from unittest.mock import MagicMock
 
 import pytest
@@ -12,7 +13,10 @@ from windows_mcp.tree.service import Tree
 from windows_mcp.tree.views import TreeState
 from windows_mcp.uia import (
     ButtonControl,
+    CheckBoxControl,
     CustomControl,
+    ListItemControl,
+    MenuItemControl,
     PaneControl,
     PropertyId,
     Rect,
@@ -73,6 +77,45 @@ def test_a_name_is_not_repeated(monkeypatch: pytest.MonkeyPatch, lists_texts: No
         ("Text", "Ctrl+S"),  # What is in a control comes before it in the tree.
         ("Button", "Save"),
         ("Text", "to return"),
+    ]
+
+
+def _with(element: MagicMock, **properties: object) -> MagicMock:
+    """Give an element more of the properties that the walk has in its cache."""
+    before = element.GetCachedPropertyValue.side_effect
+    values = {getattr(PropertyId, name): value for name, value in properties.items()}
+    element.GetCachedPropertyValue.side_effect = lambda key: values.get(key, before(key))
+    return element
+
+
+def test_the_state_of_controls_is_listed(
+    monkeypatch: pytest.MonkeyPatch, lists_texts: None
+) -> None:
+    disabled = pages._button("OK", 0, 0)
+    disabled.CachedIsEnabled = False
+    role, toggled = "LegacyIAccessibleRoleProperty", "ToggleToggleStateProperty"
+    box = _with(pages._element(CheckBoxControl, "", 0, 40), **{role: 43, toggled: 1})
+    item = _with(pages._element(MenuItemControl, "Tree pane", 0, 80), **{role: 43, toggled: 1})
+    row = pages._element(ListItemControl, "", 0, 120)
+    chosen = _with(
+        pages._element(ListItemControl, "", 0, 160), SelectionItemIsSelectedProperty=True
+    )
+
+    text = _capture(monkeypatch, disabled, box, item, row, chosen).semantic_tree_to_string()
+
+    assert 'button "OK"  [action: click]  [disabled]' in text
+    assert re.search(r'checkbox "\(unnamed\)"  \[action: \w+\]  \[toggle:on\]', text)
+    assert 'menuitem "Tree pane"  [action: click]  [toggle:on]' in text
+    assert text.count("listitem") == 1
+    assert 'listitem "(unnamed)"  [action: click]  [selected]' in text
+
+
+def test_a_disabled_control_is_missing_without_the_switch(monkeypatch: pytest.MonkeyPatch) -> None:
+    disabled = pages._button("OK", 0, 0)
+    disabled.CachedIsEnabled = False
+
+    assert pages._listed(_capture(monkeypatch, disabled, pages._button("Cancel", 0, 40))) == [
+        ("Button", "Cancel")
     ]
 
 
