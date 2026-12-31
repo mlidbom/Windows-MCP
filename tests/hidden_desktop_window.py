@@ -20,6 +20,7 @@ BUTTON, FIELD, LIST, NOTES, CHOICE, PAGE = 101, 102, 103, 104, 105, 106
 MENU_ITEM, DIALOG_BUTTON = 201, 301
 TITLE = "Hidden desktop test window"
 LIST_ROWS = 200
+PALETTE, SECOND = "Palette", "Second window"
 #: In the notes, this text moves the focus to the field, as if it opened a box to choose from.
 MOVES_FOCUS = "```"
 
@@ -33,7 +34,7 @@ class TestWindow:
     __test__ = False
 
     def __init__(self) -> None:
-        self.menu = self.dialog = 0
+        self.menu = self.dialog = self.palette = self.second = 0
         self.slow = False  # F7 changes it.
         self.main = self._create(
             "Main", TITLE, win32con.WS_OVERLAPPEDWINDOW, 0, (150, 150, 520, 460)
@@ -53,14 +54,19 @@ class TestWindow:
             win32gui.SendMessage(self.list, win32con.LB_ADDSTRING, 0, f"Row {row}")
         win32gui.ShowWindow(self.main, win32con.SW_SHOW)
 
-    def _create(self, name: str, title: str, style: int, extended: int, place: tuple) -> int:
+    def _create(
+        self, name: str, title: str, style: int, extended: int, place: tuple, owned: bool = True
+    ) -> int:
         window_class = win32gui.WNDCLASS()
         window_class.lpszClassName = f"HiddenDesktopTest{name}"
         window_class.style = win32con.CS_DBLCLKS
         window_class.hbrBackground = win32con.COLOR_WINDOW + 1
         window_class.lpfnWndProc = self._handle
-        win32gui.RegisterClass(window_class)
-        owner = getattr(self, "main", 0)
+        try:
+            win32gui.RegisterClass(window_class)
+        except win32gui.error:
+            pass  # This window was open before.
+        owner = getattr(self, "main", 0) if owned else 0
         return win32gui.CreateWindowEx(
             extended, window_class.lpszClassName, title, style, *place, owner, 0, 0, None
         )
@@ -108,6 +114,20 @@ class TestWindow:
         win32gui.ShowWindow(self.dialog, win32con.SW_SHOW)
         record("dialog opened", self.dialog)
 
+    def _open_palette(self) -> None:
+        """A window that is always in front of the main one, over its button."""
+        style = win32con.WS_POPUP | win32con.WS_CAPTION | win32con.WS_SYSMENU
+        self.palette = self._create("Palette", PALETTE, style, 0, (150, 150, 260, 120))
+        win32gui.ShowWindow(self.palette, win32con.SW_SHOW)
+        record("palette opened", self.palette)
+
+    def _open_second(self) -> None:
+        """A window of its own, over the button of the main one."""
+        style, place = win32con.WS_OVERLAPPEDWINDOW, (150, 150, 260, 200)
+        self.second = self._create("Second", SECOND, style, 0, place, owned=False)
+        win32gui.ShowWindow(self.second, win32con.SW_SHOW)
+        record("second opened", self.second)
+
     def _handle(self, window: int, message: int, wparam: int, lparam: int) -> int:
         if message == win32con.WM_COMMAND:
             number, notification = win32api.LOWORD(wparam), win32api.HIWORD(wparam)
@@ -141,6 +161,10 @@ class TestWindow:
             record("key", wparam, self._held_keys())
             if wparam == win32con.VK_F2:
                 self._open_dialog()
+            elif wparam == win32con.VK_F3:
+                self._open_palette()
+            elif wparam == win32con.VK_F4:
+                self._open_second()
             elif wparam == win32con.VK_F7:
                 self.slow = not self.slow
             elif wparam == win32con.VK_F8:
@@ -158,6 +182,8 @@ class TestWindow:
             return 0
         if message == win32con.WM_CLOSE:
             record("closing", win32gui.GetWindowText(window))
+            if window in (self.palette, self.second):
+                win32gui.DestroyWindow(window)
             return 0  # It stays open for the other tests.
         return win32gui.DefWindowProc(window, message, wparam, lparam)
 

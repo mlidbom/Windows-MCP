@@ -27,6 +27,8 @@ __all__ = ["HiddenDesktop"]
 
 #: A place that no window covers.
 _NOWHERE = (-1_000_000, -1_000_000)
+#: Windows lays this over a corner of a hidden desktop. It covers no window for a person.
+_OVERLAY_OF_WINDOWS = "UAC_InputIndicatorOverlayWnd"
 #: What a click on a button of the title bar does. The rest of a title bar needs the real mouse.
 _TITLE_BAR_COMMANDS = {
     win32con.HTCLOSE: win32con.SC_CLOSE,
@@ -77,7 +79,8 @@ class HiddenDesktop(Desktop):
             logger.debug("UI Automation keeps setting the focus", exc_info=True)
 
     def _list_windows(self) -> list[WindowInfo]:
-        # Nothing covers a window for input that is sent to the window itself.
+        # Nobody can move a window aside here, so what others cover is listed too. A click there
+        # brings the window to the front first, or is refused (see _refuse_if_covered()).
         return [replace(window, visible_percent=100) for window in super()._list_windows()]
 
     def _click_reaches(self, x: int, y: int, handles: set[int]) -> bool:
@@ -144,6 +147,27 @@ class HiddenDesktop(Desktop):
             f"x={box.left}..{box.right - 1}, y={box.top}..{box.bottom - 1} and its open menus"
         )
 
+    def _covering(self, x: int, y: int) -> int:
+        """The window in front of the selected one and its menus at (x, y), or 0."""
+        front = win32_windows.window_at(x, y)
+        if front in (0, self._selected().handle, *(menu.handle for menu in self._menus)):
+            return 0
+        return 0 if win32gui.GetClassName(front) == _OVERLAY_OF_WINDOWS else front
+
+    def _refuse_if_covered(self, x: int, y: int) -> None:
+        """Refuse input that a person could not give: a window lies over the selected one.
+
+        That one is active, so it is in front of all others but the windows that it owns and those
+        that are always on top.
+        """
+        if front := self._covering(x, y):
+            target = self._selected()
+            covering = win32gui.GetWindowText(front) or "a window without a title"
+            raise ValueError(
+                f"({x},{y}) in the window '{target.title or target.process_name}' is covered by "
+                f"'{covering}'. Nothing was sent to it. Use window={front} for the one in front."
+            )
+
     def _validate_screen_point(self, x: int, y: int) -> None:
         self._window_at(x, y)
 
@@ -162,12 +186,13 @@ class HiddenDesktop(Desktop):
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         x, y = loc
         window = self._window_at(x, y)
+        if window == self._selected().handle:
+            self._activate()
+        self._refuse_if_covered(x, y)
         part = posted_input.title_bar_part_at(window, x, y)
         if part is not None:
             self._click_title_bar(window, part, button, clicks)
             return ""
-        if window == self._selected().handle:
-            self._activate()
         posted_input.click(window, x, y, button, clicks)
         return ""
 
@@ -198,6 +223,9 @@ class HiddenDesktop(Desktop):
             raise ValueError("On a hidden desktop Scroll needs loc or label: it has no pointer.")
         x, y = loc
         window = self._window_at(x, y)
+        if self._covering(x, y):
+            self._activate()  # The wheel alone does not bring a window to the front.
+            self._refuse_if_covered(x, y)
         posted_input.scroll(window, x, y, direction, wheel_times)
 
     def shortcut(self, shortcut: str) -> None:

@@ -483,6 +483,79 @@ class TestInput:
         use("Click", window=dialog, loc=place_of(window, window_program.DIALOG_BUTTON, dialog))
         window.wait_for("dialog closed", after=before)
 
+    @pytest.fixture
+    def open_window(
+        self, use: Callable, window: RunningWindow
+    ) -> Iterator[Callable[[str, str], int]]:
+        """Open another window of the program with a key, and close it after the test."""
+        opened: list[int] = []
+
+        def open_with(key: str, event: str) -> int:
+            use("Click", loc=background_of(window))
+            before = len(window.events())
+            use("Shortcut", shortcut=key)
+            opened.append(window.wait_for(event, after=before)[1])
+            return opened[-1]
+
+        yield open_with
+        for handle in opened:
+            on_desktop(
+                lambda: (
+                    win32gui.IsWindow(handle)
+                    and win32gui.SendMessage(handle, win32con.WM_CLOSE, 0, 0)
+                )
+            )
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [("Click", {}), ("Type", {"text": "x"}), ("Scroll", {})],
+        ids=["click", "type", "scroll"],
+    )
+    def test_a_place_that_another_window_always_covers_gets_no_input(
+        self,
+        server: Server,
+        window: RunningWindow,
+        open_window: Callable,
+        tool: str,
+        arguments: dict,
+    ) -> None:
+        palette = open_window("f3", "palette opened")
+        before = len(window.events())
+
+        succeeded, text = server.call(
+            tool,
+            desktop=DESKTOP,
+            window=window.handle,
+            loc=place_of(window, window_program.BUTTON),
+            **arguments,
+        )
+
+        assert not succeeded
+        assert f"is covered by '{window_program.PALETTE}'" in text
+        assert f"window={palette}" in text
+        assert window.events()[before:] == []
+
+    def test_click_brings_a_covered_window_to_the_front(
+        self, use: Callable, window: RunningWindow, open_window: Callable
+    ) -> None:
+        open_window("f4", "second opened")
+        before = len(window.events())
+
+        use("Click", window=window.handle, loc=place_of(window, window_program.BUTTON))
+
+        window.wait_for("pressed", after=before)
+
+    def test_scroll_brings_a_covered_window_to_the_front(
+        self, use: Callable, window: RunningWindow, open_window: Callable
+    ) -> None:
+        second = open_window("f4", "second opened")
+        place = place_of(window, window_program.BUTTON)
+        assert on_desktop(lambda: win32gui.WindowFromPoint(tuple(place))) == second
+
+        use("Scroll", window=window.handle, loc=place)
+
+        assert on_desktop(lambda: win32gui.WindowFromPoint(tuple(place))) != second
+
     def test_a_place_outside_the_window_is_refused(
         self, server: Server, window: RunningWindow
     ) -> None:

@@ -1134,7 +1134,9 @@ someone works at the computer. This is not one of the virtual desktops of Task V
 ```
 
 - `window` takes the same values as in [Capturing one window](#capturing-one-window). Input goes only to that window and
-  its open menus, also when another window covers it. A dialog is a window of its own.
+  its open menus. A dialog is a window of its own.
+- A click brings the window to the front first. If another window still covers the place, such as one that the
+  window owns, nothing is clicked, and the error names the one in front.
 - Nothing appears on the screen, and the mouse, keyboard, focus and clipboard of the user are left alone. The
   tools do not wait for control of the desktop, see [Desktop control](#desktop-control).
 - Clicks and keys are posted to the window as messages, because Windows gives real input only to the desktop that is
