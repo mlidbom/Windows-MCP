@@ -265,7 +265,7 @@ def show_page(container: int) -> int:
     main = win32gui.GetAncestor(container, win32con.GA_ROOT)
     left, top, _, _ = win32gui.GetWindowRect(main)
     tooltip = win32gui.CreateWindowEx(
-        win32con.WS_EX_TOOLWINDOW | win32con.WS_EX_NOACTIVATE,
+        win32con.WS_EX_TOOLWINDOW | win32con.WS_EX_NOACTIVATE | win32con.WS_EX_TOPMOST,
         window_class.lpszClassName,
         "",
         win32con.WS_POPUP,

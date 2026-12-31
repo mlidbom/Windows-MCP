@@ -190,6 +190,8 @@ class InProgram:
         if any(win32gui.GetClassName(it).startswith(_NEEDS_OWN_STATION) for it in handles):
             return
         process = win32api.OpenProcess(win32con.PROCESS_DUP_HANDLE, False, process_id)
+        # The handle is one of the program. The object that comes with it would close the handle with
+        # the same number in this process, so it must not keep it.
         station = win32api.DuplicateHandle(
             win32api.GetCurrentProcess(),
             self._station,
@@ -197,8 +199,8 @@ class InProgram:
             0,
             False,
             win32con.DUPLICATE_SAME_ACCESS,
-        )
-        if self._answer(handles[0], int(station)) != self._station_hash:
+        ).Detach()
+        if self._answer(handles[0], station) != self._station_hash:
             self._tries[process_id] = tries + 1
             logger.info("Process %s did not change to another clipboard", process_id)
 

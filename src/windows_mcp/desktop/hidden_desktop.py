@@ -270,18 +270,19 @@ class HiddenDesktop(Desktop):
             self._keep_one_active()
         return super()._get_window_state(target, **options)
 
-    def _close_tooltip(self) -> None:
+    def _close_tooltip(self, x: int, y: int) -> None:
         """Move the pointer away, as it does on its way to the next place.
 
-        Otherwise a tooltip stays open, and gets the click on what it covers.
+        Otherwise a tooltip stays open, and gets the click on what it covers. It can belong to
+        another program too.
         """
-        if self._menus and posted_input.leave():
+        if (self._menus or self._covering(x, y)) and posted_input.leave():
             sleep(_TOOLTIP_SECONDS)
             self._menus = window_capture.open_menus_of(self._selected(), self._list_windows())
 
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         x, y = loc
-        self._close_tooltip()
+        self._close_tooltip(x, y)
         window = self._window_at(x, y)
         if window == self._selected().handle:
             self._activate()

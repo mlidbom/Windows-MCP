@@ -362,6 +362,21 @@ class TestInput:
         window.wait_for("pressed", after=before)
         assert ["tooltip clicked"] not in page.events()
 
+    def test_a_tooltip_of_another_program_does_not_get_the_click(
+        self, use: Callable, window: RunningWindow, page: RunningWindow, tmp_path: Path
+    ) -> None:
+        other = RunningWindow(tmp_path / "other.log")  # At the same place.
+        try:
+            use("Click", loc=place_of(window, window_program.PAGE), clicks=0)
+            page.wait_for("pointer over page")
+
+            use("Click", window=other.handle, loc=place_of(other, window_program.BUTTON))
+
+            other.wait_for("pressed")
+            page.wait_for("pointer left page")
+        finally:
+            other.close()
+
     def test_click_on_the_close_button(self, use: Callable, window: RunningWindow) -> None:
         before = len(window.events())
         _, top, right, _ = on_desktop(lambda: win32gui.GetWindowRect(window.handle))
