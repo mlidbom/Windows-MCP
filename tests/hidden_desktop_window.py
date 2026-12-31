@@ -16,6 +16,8 @@ import win32gui
 BUTTON, FIELD, LIST, NOTES, CHOICE, MENU_ITEM, DIALOG_BUTTON = 101, 102, 103, 104, 105, 201, 301
 TITLE = "Hidden desktop test window"
 LIST_ROWS = 200
+#: In the notes, this text moves the focus to the field, as if it opened a box to choose from.
+MOVES_FOCUS = "```"
 
 
 def record(*event: object) -> None:
@@ -104,7 +106,10 @@ class TestWindow:
         if message == win32con.WM_COMMAND:
             number, notification = win32api.LOWORD(wparam), win32api.HIWORD(wparam)
             if number in (FIELD, NOTES) and notification == win32con.EN_CHANGE:
-                record("text", number, win32gui.GetWindowText(lparam))
+                text = win32gui.GetWindowText(lparam)
+                record("text", number, text)
+                if number == NOTES and text == MOVES_FOCUS:
+                    win32gui.SetFocus(self.field)
             elif number == LIST and notification == win32con.LBN_DBLCLK:
                 record("row opened", win32gui.SendMessage(self.list, win32con.LB_GETCURSEL, 0, 0))
             elif number == BUTTON and notification == win32con.BN_CLICKED:

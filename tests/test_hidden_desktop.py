@@ -359,6 +359,18 @@ class TestInput:
 
         assert text_of(window, window_program.NOTES) == "one\r\ntwo\r\nthree"
 
+    def test_type_says_that_the_text_moved_the_focus(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        use("Type", loc=place_of(window, window_program.FIELD), text="other", clear=True)
+        notes = place_of(window, window_program.NOTES)
+        use("Type", loc=notes, text="", clear=True)
+
+        answer = use("Type", loc=notes, text=window_program.MOVES_FOCUS)
+
+        assert text_of(window, window_program.NOTES) == window_program.MOVES_FOCUS
+        assert "focus moved" in answer
+
     @pytest.mark.parametrize(
         ("shortcut", "key", "held"),
         [

@@ -249,7 +249,12 @@ class HiddenDesktop(Desktop):
         before = self._read_value(field)
         posted_input.write(posted_input.focused_window(self._selected().handle), text)
         self._wait_for_paste(field, before, text)
-        return self._read_back(control, text, clear, has_control_chars=False)
+        answer = self._read_back(control, text, clear, has_control_chars=False)
+        if answer[1] or control is not None:
+            return answer
+        # The text can have opened a box that took the focus. Compared with the field from before
+        # it, the answer says so. A focus that only settles late still gets the check above.
+        return self._read_back(field, text, clear, has_control_chars=False)
 
     def _focused_control(self) -> uia.Control | None:
         # GetFocusedControl() answers for the desktop that is shown.
