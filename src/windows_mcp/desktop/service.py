@@ -807,7 +807,7 @@ class Desktop:
             ValueError: If there is no such window or no picture of it can be taken.
         """
         start_time = time()
-        windows = win32_windows.list_windows()
+        windows = self._list_windows()
         matches = win32_windows.find_windows(target, windows)
         if not matches:
             names = ", ".join(f"{w.title} ({w.process_name})" for w in windows if w.title)
@@ -856,7 +856,7 @@ class Desktop:
             )
             inside = self._filter_tree_state_to_region(tree_state, box)
             tree_state = self._filter_tree_state_to_region(
-                tree_state, box, lambda x, y: win32_windows.window_at(x, y) in own_handles
+                tree_state, box, lambda x, y: self._click_reaches(x, y, own_handles)
             )
             covered = (len(inside.interactive_nodes) + len(inside.scrollable_nodes)) - (
                 len(tree_state.interactive_nodes) + len(tree_state.scrollable_nodes)
@@ -918,6 +918,14 @@ class Desktop:
             self.desktop_state = desktop_state
         logger.info(f"Window capture took {desktop_state.capture_sec:.2f} seconds")
         return desktop_state
+
+    def _list_windows(self) -> list[win32_windows.WindowInfo]:
+        """The windows that window= can mean (see HiddenDesktop)."""
+        return win32_windows.list_windows()
+
+    def _click_reaches(self, x: int, y: int, handles: set[int]) -> bool:
+        """Whether a click at a screen position goes to one of these top-level windows."""
+        return win32_windows.window_at(x, y) in handles
 
     def _window_backend(self, capture: "window_capture.WindowCapture | None") -> str | None:
         if capture is None:

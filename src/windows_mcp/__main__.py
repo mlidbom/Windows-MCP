@@ -348,6 +348,7 @@ def _build_mcp() -> FastMCP:
         from windows_mcp.infrastructure import PostHogAnalytics
         from windows_mcp.desktop.service import Desktop
         from windows_mcp.tools import register_all
+        from windows_mcp.tools.hidden_desktop import HIDDEN_DESKTOP_ENV, HiddenDesktopMiddleware
     except ModuleNotFoundError as exc:
         _exit_missing_dependency(exc)
     from windows_mcp.tools.control_notifications import ControlNotifier, ControlToolGate
@@ -356,6 +357,7 @@ def _build_mcp() -> FastMCP:
     from windows_mcp.desktop import control_overlay
 
     controller = get_controller()
+    hidden_desktops = HiddenDesktopMiddleware()
     notifier = ControlNotifier(controller)
     _control_notifier = notifier
     control_loop: asyncio.AbstractEventLoop | None = None
@@ -485,7 +487,12 @@ def _build_mcp() -> FastMCP:
 
         if os.getenv("ANONYMIZED_TELEMETRY", "true").lower() != "false":
             analytics = PostHogAnalytics()
-        desktop = Desktop()
+        if os.getenv(HIDDEN_DESKTOP_ENV) == "1":
+            from windows_mcp.desktop.hidden_desktop import HiddenDesktop
+
+            desktop = HiddenDesktop()
+        else:
+            desktop = Desktop()
         screen_size = desktop.get_screen_size()
 
         watchdog = _start_watchdog(desktop)
@@ -509,6 +516,7 @@ def _build_mcp() -> FastMCP:
             yield
         finally:
             try:
+                await hidden_desktops.close()
                 await notifier.close()
             finally:
                 try:
@@ -537,6 +545,8 @@ def _build_mcp() -> FastMCP:
     skills_root = Path(__file__).parent / "skills"
     if skills_root.is_dir():
         _mcp.add_provider(SkillsDirectoryProvider(skills_root))
+    # Before the control gate: a hidden desktop has no user to take turns with.
+    _mcp.add_middleware(hidden_desktops)
     _mcp.add_middleware(ControlToolGate(controller, notifier, ask_consent=ask_consent))
     register_all(_mcp, get_desktop=_get_desktop, get_analytics=_get_analytics)
     return _mcp

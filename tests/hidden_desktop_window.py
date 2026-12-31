@@ -1,0 +1,125 @@
+"""A window with real controls, for test_hidden_desktop.py. Usage: hidden_desktop_window.py <log file>
+
+It writes what happens to it to the log file, one JSON list per line.
+"""
+
+import json
+import os
+import sys
+
+import win32api
+import win32con
+import win32gui
+
+BUTTON, FIELD, LIST, NOTES, MENU_ITEM, DIALOG_BUTTON = 101, 102, 103, 104, 201, 301
+TITLE = "Hidden desktop test window"
+LIST_ROWS = 200
+
+_log = open(sys.argv[1], "a", encoding="utf-8")
+
+
+def record(*event: object) -> None:
+    _log.write(json.dumps(event) + "\n")
+    _log.flush()
+
+
+class TestWindow:
+    __test__ = False
+
+    def __init__(self) -> None:
+        self.menu = self.dialog = 0
+        self.main = self._create(
+            "Main", TITLE, win32con.WS_OVERLAPPEDWINDOW, 0, (150, 150, 520, 460)
+        )
+        self._child("BUTTON", "Press me", BUTTON, (20, 20, 160, 36))
+        self.field = self._child("EDIT", "", FIELD, (20, 70, 400, 28), win32con.WS_BORDER)
+        multiline = win32con.WS_BORDER | win32con.ES_MULTILINE | win32con.ES_WANTRETURN
+        self.notes = self._child("EDIT", "", NOTES, (20, 110, 400, 60), multiline)
+        self.list = self._child(
+            "LISTBOX", "Rows", LIST, (20, 190, 200, 200), win32con.WS_VSCROLL | win32con.LBS_NOTIFY
+        )
+        for row in range(LIST_ROWS):
+            win32gui.SendMessage(self.list, win32con.LB_ADDSTRING, 0, f"Row {row}")
+        win32gui.ShowWindow(self.main, win32con.SW_SHOW)
+
+    def _create(self, name: str, title: str, style: int, extended: int, place: tuple) -> int:
+        window_class = win32gui.WNDCLASS()
+        window_class.lpszClassName = f"HiddenDesktopTest{name}"
+        window_class.style = win32con.CS_DBLCLKS
+        window_class.hbrBackground = win32con.COLOR_WINDOW + 1
+        window_class.lpfnWndProc = self._handle
+        win32gui.RegisterClass(window_class)
+        owner = getattr(self, "main", 0)
+        return win32gui.CreateWindowEx(
+            extended, window_class.lpszClassName, title, style, *place, owner, 0, 0, None
+        )
+
+    def _child(
+        self, kind: str, text: str, number: int, place: tuple, style: int = 0, parent: int = 0
+    ) -> int:
+        style |= win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.WS_TABSTOP
+        return win32gui.CreateWindowEx(
+            0, kind, text, style, *place, parent or self.main, number, 0, None
+        )
+
+    def _open_menu(self, x: int, y: int) -> None:
+        """A menu as Avalonia makes it: an owned tool window without a caption, not topmost."""
+        if not self.menu:
+            style, extended = win32con.WS_POPUP, win32con.WS_EX_TOOLWINDOW
+            self.menu = self._create("Menu", "", style, extended, (x, y, 200, 50))
+            self._child("BUTTON", "Menu item", MENU_ITEM, (5, 5, 190, 40), parent=self.menu)
+        win32gui.ShowWindow(self.menu, win32con.SW_SHOWNOACTIVATE)
+        record("menu opened")
+
+    def _open_dialog(self) -> None:
+        style = win32con.WS_POPUP | win32con.WS_CAPTION | win32con.WS_SYSMENU
+        self.dialog = self._create("Dialog", "Really?", style, 0, (250, 250, 260, 140))
+        self._child("BUTTON", "Yes", DIALOG_BUTTON, (20, 20, 100, 36), parent=self.dialog)
+        win32gui.EnableWindow(self.main, False)
+        win32gui.ShowWindow(self.dialog, win32con.SW_SHOW)
+        record("dialog opened")
+
+    def _handle(self, window: int, message: int, wparam: int, lparam: int) -> int:
+        if message == win32con.WM_COMMAND:
+            number, notification = win32api.LOWORD(wparam), win32api.HIWORD(wparam)
+            if number in (FIELD, NOTES) and notification == win32con.EN_CHANGE:
+                record("text", number, win32gui.GetWindowText(lparam))
+            elif number == LIST and notification == win32con.LBN_DBLCLK:
+                record("row opened", win32gui.SendMessage(self.list, win32con.LB_GETCURSEL, 0, 0))
+            elif number == BUTTON and notification == win32con.BN_CLICKED:
+                record("pressed")
+            elif number == MENU_ITEM and notification == win32con.BN_CLICKED:
+                win32gui.ShowWindow(self.menu, win32con.SW_HIDE)
+                record("menu item chosen")
+            elif number == DIALOG_BUTTON and notification == win32con.BN_CLICKED:
+                win32gui.EnableWindow(self.main, True)
+                win32gui.DestroyWindow(self.dialog)
+                record("dialog closed")
+            return 0
+        if message == win32con.WM_CONTEXTMENU and window == self.main:
+            self._open_menu(*win32gui.GetCursorPos() if lparam == -1 else self._point(lparam))
+            return 0
+        if message in (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) and window == self.main:
+            held = [
+                name
+                for name, key in (("ctrl", win32con.VK_CONTROL), ("shift", win32con.VK_SHIFT))
+                if win32api.GetKeyState(key) < 0
+            ]
+            record("key", wparam, held)
+            if wparam == win32con.VK_F2:
+                self._open_dialog()
+            return 0
+        if message == win32con.WM_CLOSE:
+            record("closing", win32gui.GetWindowText(window))
+            return 0  # It stays open for the other tests.
+        return win32gui.DefWindowProc(window, message, wparam, lparam)
+
+    @staticmethod
+    def _point(lparam: int) -> tuple[int, int]:
+        return win32api.LOWORD(lparam), win32api.HIWORD(lparam)
+
+
+if __name__ == "__main__":
+    window = TestWindow()
+    record("ready", window.main, os.getpid())
+    win32gui.PumpMessages()
