@@ -145,6 +145,16 @@ def test_wait_for_a_text_to_go() -> None:
     assert "4 attempt(s)" in result
 
 
+def test_wait_for_says_that_a_text_was_never_there() -> None:
+    desktop = FakeDesktop([_state(dom_texts=["3 rows"])])
+    desktop.uses_one_window = True
+    wait_for = _register_tools(desktop)["WaitFor"]
+
+    result = asyncio.run(wait_for(condition="text_gone", text="searching", window=1, timeout=1))
+
+    assert "was not there at the first look already" in result
+
+
 def test_no_text_is_gone_where_texts_are_not_read() -> None:
     wait_for = _register_tools(FakeDesktop([_state()]))["WaitFor"]
 

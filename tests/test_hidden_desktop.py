@@ -291,7 +291,9 @@ class TestInput:
 
         use("Click", loc=place_of(window, window_program.BUTTON), button="right")
         menu = window.wait_for("menu opened", after=before)[1]
-        assert 'button "Menu item"' in use("Snapshot")
+        shown = use("Snapshot")
+        assert 'button "Menu item"' in shown
+        assert 'button "Press me"' not in shown  # A click there would go to the menu.
         use("Click", loc=place_of(window, window_program.MENU_ITEM, menu))
 
         window.wait_for("menu item chosen", after=before)
@@ -617,6 +619,7 @@ class TestInput:
 
         assert not succeeded
         assert "disabled by the dialog 'Really?'" in text
+        assert f"Use window={dialog} for the dialog" in use("Snapshot")
         assert window.events()[before:] == []
 
         assert f"window={dialog}" in text
@@ -671,6 +674,10 @@ class TestInput:
         )
 
         assert not succeeded
+        assert (
+            'button "Press me"'
+            not in server.call("Snapshot", desktop=DESKTOP, window=window.handle)[1]
+        )
         assert f"is covered by '{window_program.PALETTE}'" in text
         assert f"window={palette}" in text
         assert window.events()[before:] == []
@@ -774,10 +781,12 @@ class TestInput:
         use("WaitFor", condition="text_exists", text=window_program.WORKING)
 
         gone = use("WaitFor", condition="text_gone", text=window_program.WORKING)
+        never = use("WaitFor", condition="text_gone", text="No such text")
         there = use("WaitFor", condition="text_exists", text=window_program.TEXT)
 
         assert "'Searching...' was gone" in gone
         assert "after 1 attempt" not in gone
+        assert "was not there at the first look already" in never
         assert "1 attempt" in there
 
     @pytest.mark.parametrize("state", ["read-as-a-page", "minimized"])

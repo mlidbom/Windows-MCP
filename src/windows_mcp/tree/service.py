@@ -19,6 +19,7 @@ from _ctypes import COMError
 from psutil import Process
 import logging
 import weakref
+import win32con
 import win32process
 import win32gui
 import os
@@ -106,8 +107,10 @@ class Tree:
     # Also list the plain texts of windows, for a caller that checks what a program shows. What is
     # scrolled out of sight is left out then: Avalonia does not report it as off-screen.
     lists_texts:bool=False
-    # What was listed in the windows before this one. Without texts, that is not looked at.
+    # What was listed in the windows before this one, and those of them that hide what they cover.
+    # Without texts, neither is looked at.
     _in_other_windows:frozenset[tuple[int,...]]=frozenset()
+    _hiding_windows:frozenset[int]=frozenset()
 
     def __init__(self,desktop:'Desktop'):
         self.desktop=weakref.proxy(desktop)
@@ -163,7 +166,7 @@ class Tree:
             return None
 
     def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False,max_tree_elements:int|None=None,deadline:float|None=None)->TreeState:
-        self._in_other_windows = frozenset()
+        self._in_other_windows = self._hiding_windows = frozenset()
         # Reset DOM state to prevent leaks and stale data
         self.dom = None
         self.dom_bounding_box = None
@@ -187,9 +190,15 @@ class Tree:
             windows_handles=[active_window_handle]+other_windows_handles
         else:
             windows_handles=other_windows_handles
+        if self.lists_texts:
+            # The menus first: they say what is left out of the window that they cover.
+            windows_handles=windows_handles[1:]+windows_handles[:1]
+        self._windows=frozenset(windows_handles)
 
         try:
             interactive_nodes,scrollable_nodes,dom_informative_nodes,failed_handles,window_sem_nodes=self.get_window_wise_nodes(windows_handles=windows_handles,active_window_flag=active_window_flag,use_dom=use_dom)
+            if self.lists_texts:
+                window_sem_nodes=window_sem_nodes[-1:]+window_sem_nodes[:-1]
             root_node=TreeElementNode(
                 name="Desktop",
                 control_type="PaneControl",
@@ -437,6 +446,8 @@ class Tree:
             if bounding_box.width <= 0 or bounding_box.height <= 0:
                 continue
             center = bounding_box.get_center()
+            if self._is_covered(center):
+                continue
             word_node = TreeElementNode(**{
                 'name':word,
                 'control_type':'Word',
@@ -661,7 +672,8 @@ class Tree:
                         # a window can reach past the edge, and a frame past its page.
                         clip_box = self.dom_bounding_box if is_browser and is_dom else window_bounding_box
                         visible_box = self.iou_bounding_box(clip_box, box)
-                        if scroll_pattern and scroll_pattern.VerticallyScrollable and visible_box.width > 0:
+                        if (scroll_pattern and scroll_pattern.VerticallyScrollable and visible_box.width > 0
+                                and not self._is_covered(visible_box.get_center())):
                             x,y=random_point_within_bounding_box(visible_box,scale_factor=0.8)
                             center = Center(x=x,y=y)
                             name = node.CachedName
@@ -968,7 +980,7 @@ class Tree:
                                 if not name and not is_browser:
                                     name = self._name_for_unnamed(node, control_type_name)
                                 # An open menu or tooltip of Avalonia is in the tree of its owner too.
-                                if name and runtime_id not in self._in_other_windows:
+                                if name and runtime_id not in self._in_other_windows and not self._is_covered(center):
                                     if self.lists_texts:
                                         self._in_this_window.add(runtime_id)
                                     tree_node=TreeElementNode(**{
@@ -1032,6 +1044,7 @@ class Tree:
                 text = node.CachedName.strip()
                 box = self.iou_bounding_box(window_bounding_box, element_bounding_box)
                 if (text and box.width > 0 and box.height > 0 and runtime_id not in self._in_other_windows
+                        and not self._is_covered(box.get_center())
                         and all(text != owner.CachedName.strip() for owner in text_owners)):
                     self._in_this_window.add(runtime_id)
                     self._texts.append((current_semantic_node, len(current_semantic_node.children), text, box))
@@ -1189,6 +1202,25 @@ class Tree:
             case _:
                 return window_name
 
+    def _is_covered(self, center:Center) -> bool:
+        """Whether a click at a place in this window goes to a menu or dialog that covers it.
+
+        Those are in front of their owner in any case. A tooltip has no controls, and closes before
+        the click. Everything in it and in a dialog is in the tree of the owner in Avalonia, and is
+        covered there by itself.
+        """
+        if not self.lists_texts:
+            return False
+        handle = win32gui.WindowFromPoint((center.x, center.y))
+        front = win32gui.GetAncestor(handle, win32con.GA_ROOT) if handle else 0
+        if front in self._windows:
+            return front != self._window and front in self._hiding_windows
+        while front:
+            front = win32gui.GetWindow(front, win32con.GW_OWNER)
+            if front == self._window:
+                return True
+        return False
+
     def _append_texts(self, window_name:str, target_nodes:list[TreeElementNode]) -> None:
         """List the texts that the walk passed, after all controls: those count more at the limit.
 
@@ -1252,6 +1284,7 @@ class Tree:
             is_chromium = is_chromium_window(node)
             children_cache_req = self._children_cache_request(is_chromium)
             self._pages = set()
+            self._window = handle
             self._in_this_window:set[tuple[int,...]|None] = set()
             self._texts:list[tuple[SemanticNode,int,str,BoundingBox]] = []
             self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent, is_chromium=is_chromium)
@@ -1259,6 +1292,8 @@ class Tree:
             self._append_texts(window_name, interactive_nodes)
             if self.lists_texts:
                 self._in_other_windows |= self._in_this_window - {None}
+                if any(node.control_type != 'Text' for node in interactive_nodes):
+                    self._hiding_windows |= {handle}
 
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
             # above finds no DOM content. If this is a browser window and UIA gave us no

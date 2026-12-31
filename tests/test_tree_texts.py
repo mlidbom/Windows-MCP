@@ -34,6 +34,7 @@ def _text(text: str, top: int) -> MagicMock:
 @pytest.fixture
 def lists_texts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Tree, "lists_texts", True)
+    monkeypatch.setattr(Tree, "_is_covered", lambda self, center: False)
 
 
 def test_texts_are_listed_where_they_are(

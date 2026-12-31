@@ -374,6 +374,8 @@ def register(
             raise ValueError("Location must be a list of exactly 2 integers [x, y]")
         x, y = loc[0], loc[1]
         warning = desktop.click(loc=loc, button=button, clicks=clicks)
+        if clicks == 0 and window not in (None, ""):
+            return f"The pointer is at ({x},{y}) now."
         num_clicks = {0: "Hover", 1: "Single", 2: "Double", 3: "Triple"}
         answer = f"{num_clicks.get(clicks, f'{clicks}x')} {button} clicked at ({x},{y})."
         # A click at a disabled window is dropped by Windows, so say what blocked it.
@@ -651,6 +653,11 @@ def register(
                         text=text,
                         window_name=window_name,
                     )
+                    if matched and normalized == "text_gone" and attempts == 1:
+                        # It can also be too early, before the text appears.
+                        last_detail = f"text {text!r} was not there at the first look already"
+                    elif not matched and normalized == "text_exists":
+                        last_detail += " in the part of the window that is in sight"
             else:
                 scope_window_name = None
                 if window_name and normalized in {

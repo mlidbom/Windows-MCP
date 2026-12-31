@@ -1147,7 +1147,8 @@ someone works at the computer. This is not one of the virtual desktops of Task V
 - Clicks and keys are posted to the window as messages, because Windows gives real input only to the desktop that is
   shown. Programs that ask for the real mouse or keyboard, such as those made with WPF, do not notice them.
 - `Snapshot` also lists the plain texts of the window, for example those in the cells of a table, but not what is scrolled
-  out of sight. That makes it possible to check what a program shows without a picture.
+  out of sight or lies behind an open menu or a dialog. That makes it possible to check what a program shows without a
+  picture.
 - To see a tooltip, or anything else that appears only under the pointer, use `Click` with `clicks=0`. The pointer stays
   there until the next click, also for the next `Snapshot`. For that, a small DLL of Windows-MCP is loaded into the
   programs that have a window on the desktop

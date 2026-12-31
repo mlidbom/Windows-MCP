@@ -152,15 +152,22 @@ class HiddenDesktop(Desktop):
         if target.status == Status.MINIMIZED:
             raise ValueError(f"The window {name} is minimized. Nothing was sent to it.")
         # Windows would drop real input, but not messages that are posted.
-        if not win32gui.IsWindowEnabled(target.handle):
-            dialog = win32gui.GetWindow(target.handle, win32con.GW_ENABLEDPOPUP)
-            by = ""
-            if dialog and dialog != target.handle:
-                title = win32gui.GetWindowText(dialog)
-                by = f" by the dialog '{title}'. Use window={dialog} for the dialog"
-            raise ValueError(f"The window {name} is disabled{by}. Nothing was sent to it.")
+        if disabled := self._why_disabled(target):
+            raise ValueError(f"{disabled} Nothing was sent to it.")
         self._target = target
         self._menus = window_capture.open_menus_of(target, windows)
+
+    @staticmethod
+    def _why_disabled(window: WindowInfo) -> str:
+        """Say that a window takes no input, and which dialog is the reason, or "" if it does."""
+        if win32gui.IsWindowEnabled(window.handle):
+            return ""
+        dialog = win32gui.GetWindow(window.handle, win32con.GW_ENABLEDPOPUP)
+        by = ""
+        if dialog and dialog != window.handle:
+            title = win32gui.GetWindowText(dialog)
+            by = f" by the dialog '{title}'. Use window={dialog} for the dialog"
+        return f"The window '{window.title or window.process_name}' is disabled{by}."
 
     @staticmethod
     def _active_window_of(window: WindowInfo, windows: list[WindowInfo]) -> WindowInfo:
@@ -284,7 +291,10 @@ class HiddenDesktop(Desktop):
             if options.get("use_dom") and not Browser.has_process(matches[0].process_name):
                 # That reads only the pages of browsers. A page in a web view is read without it.
                 options["use_dom"] = False
-        return super()._get_window_state(target, **options)
+        state = super()._get_window_state(target, **options)
+        if disabled := self._why_disabled(state.captured_window):
+            state.capture_notes.append(disabled)
+        return state
 
     def _close_tooltip(self, x: int, y: int) -> None:
         """Move the pointer away, as it does on its way to the next place.
