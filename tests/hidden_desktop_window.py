@@ -21,6 +21,9 @@ import win32gui
 BUTTON, FIELD, LIST, NOTES, CHOICE, PAGE = 101, 102, 103, 104, 105, 106
 MENU_ITEM, DIALOG_BUTTON = 201, 301
 TITLE = "Hidden desktop test window"
+#: Set to that of Windows Forms to be taken for such a program.
+CLASS_PREFIX_ENV = "HIDDEN_DESKTOP_TEST_CLASS_PREFIX"
+CLASS_PREFIX = os.environ.get(CLASS_PREFIX_ENV, "")
 LIST_ROWS = 200
 PALETTE, SECOND, OWN_MENU = "Palette", "Second window", "Menu of its own"
 #: In the notes, this text moves the focus to the field, as if it opened a box to choose from.
@@ -60,7 +63,7 @@ class TestWindow:
         self, name: str, title: str, style: int, extended: int, place: tuple, owned: bool = True
     ) -> int:
         window_class = win32gui.WNDCLASS()
-        window_class.lpszClassName = f"HiddenDesktopTest{name}"
+        window_class.lpszClassName = f"{CLASS_PREFIX}HiddenDesktopTest{name}"
         window_class.style = win32con.CS_DBLCLKS
         window_class.hbrBackground = win32con.COLOR_WINDOW + 1
         window_class.lpfnWndProc = self._handle

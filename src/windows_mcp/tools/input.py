@@ -319,7 +319,7 @@ def register(
     @mcp.tool(
         name="Click",
         description=(
-            'Mouse click at coordinates [x, y] or a UI element label. button is left, right or middle; clicks is 0 for hover only, 1 to select or focus, 2 to open or activate. Provide either loc or label. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user.'
+            'Mouse click at coordinates [x, y] or a UI element label. button is left, right or middle; clicks is 0 for hover only, 1 to select or focus, 2 to open or activate. Provide either loc or label. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user. There, clicks=0 leaves the pointer on the place until the next click, so that Snapshot shows a tooltip.'
         ),
         annotations=ToolAnnotations(
             title="Click",
@@ -510,7 +510,7 @@ def register(
 
     @mcp.tool(
         name="Shortcut",
-        description='Press a key combination such as ctrl+c, alt+tab or win+r. Keywords: shortcut, hotkey, keyboard, key combination, system command. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user. Open a submenu there with the right arrow key. Copy, cut and paste keys are refused there, because the clipboard belongs to the user.',
+        description='Press a key combination such as ctrl+c, alt+tab or win+r. Keywords: shortcut, hotkey, keyboard, key combination, system command. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user. Open a submenu there with the right arrow key. Copy, cut and paste there use a clipboard of that desktop, not the one of the user. In a program that can only use that one, the keys are refused.',
         annotations=ToolAnnotations(
             title="Shortcut",
             readOnlyHint=False,

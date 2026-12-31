@@ -19,9 +19,11 @@ from pathlib import Path
 from typing import Any, TypeVar
 from unittest.mock import MagicMock
 
+import psutil
 import pytest
 import win32con
 import win32gui
+import win32process
 import win32service
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
@@ -457,11 +459,7 @@ class TestInput:
 
     @pytest.mark.parametrize(
         ("shortcut", "reason"),
-        [
-            *((keys, "clipboard") for keys in ("ctrl+c", "ctrl+x", "ctrl+v", "ctrl+shift+v")),
-            *((keys, "clipboard") for keys in ("ctrl+insert", "shift+insert", "shift+delete")),
-            *((keys, "Windows itself") for keys in ("win+r", "win", "alt+tab", "ctrl+esc")),
-        ],
+        [(keys, "Windows itself") for keys in ("win+r", "win", "alt+tab", "ctrl+esc")],
     )
     def test_shortcuts_that_reach_the_user_are_refused(
         self, use: Callable, server: Server, window: RunningWindow, shortcut: str, reason: str
@@ -476,6 +474,64 @@ class TestInput:
         assert not succeeded
         assert reason in text
         assert window.events()[before:] == []
+
+    def test_a_program_that_shares_the_clipboard_gets_no_keys_for_it(
+        self, server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(window_program.CLASS_PREFIX_ENV, "WindowsForms10.")
+        window = RunningWindow(tmp_path / "forms.log")
+        try:
+            for keys in (
+                *("ctrl+c", "ctrl+x", "ctrl+v", "ctrl+shift+v"),
+                *("ctrl+insert", "shift+insert", "shift+delete"),
+            ):
+                succeeded, text = server.call(
+                    "Shortcut", desktop=DESKTOP, window=window.process_id, shortcut=keys
+                )
+                assert not succeeded
+                assert "shares with the user" in text
+            assert [event for event in window.events() if event[0] == "key"] == []
+        finally:
+            window.close()
+
+    def test_copy_and_paste_use_another_clipboard_than_the_user(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        self._copy(use, window, "copied text")
+
+        use("Type", loc=place_of(window, window_program.NOTES), text="", clear=True)
+        use("Shortcut", shortcut="ctrl+v")
+
+        assert text_of(window, window_program.NOTES) == "copied text"
+        # The user may be copying something meanwhile, so its content says nothing.
+        owner = ctypes.windll.user32.GetClipboardOwner()
+        assert not owner or win32process.GetWindowThreadProcessId(owner)[1] != window.process_id
+
+    def test_a_copied_text_outlasts_the_server_on_the_desktop(
+        self, use: Callable, server: Server, window: RunningWindow
+    ) -> None:
+        self._copy(use, window, "copied before")
+        on_the_desktop = [
+            process
+            for process in psutil.Process().children(recursive=True)
+            if "--no-control" in process.cmdline()
+            and "Snapshot,Screenshot" in str(process.cmdline())
+        ]
+        assert on_the_desktop
+
+        for process in on_the_desktop:
+            process.kill()
+        server.call("Snapshot", desktop=DESKTOP, window=window.handle)  # Finds out that it is gone.
+        use("Type", loc=place_of(window, window_program.NOTES), text="", clear=True)
+        use("Shortcut", shortcut="ctrl+v")
+
+        assert text_of(window, window_program.NOTES) == "copied before"
+
+    @staticmethod
+    def _copy(use: Callable, window: RunningWindow, text: str) -> None:
+        use("Type", loc=place_of(window, window_program.FIELD), text=text, clear=True)
+        use("Shortcut", shortcut="ctrl+a")
+        use("Shortcut", shortcut="ctrl+c")
 
     def test_no_key_stays_down(self, use: Callable, window: RunningWindow) -> None:
         use("Click", loc=background_of(window))

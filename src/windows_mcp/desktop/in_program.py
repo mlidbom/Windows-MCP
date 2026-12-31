@@ -1,11 +1,16 @@
 """Load _in_program.dll into the programs on a hidden desktop.
 
-Windows tells a program there at once that the pointer has left its window, because the real one is
-on the desktop that is shown. So nothing appears that needs the pointer to stay, such as a tooltip.
-The DLL drops that message, which is possible only from inside the program.
+Two things there can only be changed from inside a program:
+
+- Windows tells a program at once that the pointer has left its window, because the real one is on
+  the desktop that is shown. So nothing appears that needs the pointer to stay, such as a tooltip.
+- The program uses the clipboard of the user.
+
+The DLL drops the message about the pointer, and moves the process to another window station, which
+has a clipboard of its own (see window_station.py). Its windows stay where they are.
 
 This runs in the server of a hidden desktop only, and reaches only programs with a window there. A
-program that the DLL cannot be loaded into still works as it did without it.
+program that the DLL cannot be loaded into still works, but without both.
 """
 
 import ctypes
@@ -15,6 +20,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 from pathlib import Path
+from time import monotonic, sleep
 
 import pywintypes
 import win32api
@@ -23,18 +29,32 @@ import win32gui
 import win32process
 import win32service
 
+from windows_mcp.desktop import posted_input, window_station
+
 logger = logging.getLogger(__name__)
 
-__all__ = ["InProgram"]
+__all__ = ["STATION_ENV", "InProgram"]
+
+#: The name of the window station for the programs, set by the server that starts this one.
+STATION_ENV = "WINDOWS_MCP_CLIPBOARD_STATION"
 
 _DLL = Path(__file__).with_name("_in_program.dll")
 _WH_GETMESSAGE = 3
 _IMAGE_FILE_MACHINE_AMD64 = 0x8664
 _DESKTOP_OF_THE_USER = "default"
+_USE_STATION = "WindowsMCP.UseWindowStation"
+_STATION = "WindowsMCP.WindowStation"
+#: How long a program gets to say which window station it uses.
+_ANSWER_SECONDS = 1.0
+#: A program that does not answer is not asked again at every call.
+_MOST_TRIES = 3
 #: Programs use these, but the windows belong to Windows.
 _IGNORED_CLASSES = frozenset(
     {"ConsoleWindowClass", "PseudoConsoleWindow", "IME", "MSCTFIME UI", "Intermediate D3D Window"}
 )
+#: Windows Forms refuses to show any dialog in another window station.
+_NEEDS_OWN_STATION = "WindowsForms10."
+
 # Libraries of its own, so that the argument types do not change those of other modules.
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -46,6 +66,10 @@ _user32.SetWindowsHookExW.argtypes = [
 ]
 _user32.SetWindowsHookExW.restype = wintypes.HANDLE
 _user32.UnhookWindowsHookEx.argtypes = [wintypes.HANDLE]
+_user32.GetPropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+_user32.GetPropW.restype = ctypes.c_void_p
+_user32.RemovePropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+_user32.RemovePropW.restype = ctypes.c_void_p
 _kernel32.GetProcAddress.argtypes = [wintypes.HMODULE, ctypes.c_char_p]
 _kernel32.GetProcAddress.restype = ctypes.c_void_p
 _kernel32.IsWow64Process2.argtypes = [
@@ -53,6 +77,14 @@ _kernel32.IsWow64Process2.argtypes = [
     ctypes.POINTER(wintypes.USHORT),
     ctypes.POINTER(wintypes.USHORT),
 ]
+
+
+def _hash(name: str) -> int:
+    """The hash that the DLL makes of the name of a window station (FNV-1a)."""
+    value = 2166136261
+    for character in name:
+        value = (value ^ ord(character)) * 16777619 & 0xFFFFFFFF
+    return value
 
 
 def _runs_the_dll(process_id: int) -> bool:
@@ -80,16 +112,26 @@ class InProgram:
         # Windows removes a hook when the thread that set it ends, and those of the tools do.
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="in-program")
         self._library: ctypes.WinDLL | None = None
+        self._station = 0
+        self._station_hash = 0
         self._hooks: dict[int, int] = {}  # By thread.
+        self._tries: dict[int, int] = {}  # To change the window station, by process.
         self._refused: set[int] = set()
+        self._use_station = win32gui.RegisterWindowMessage(_USE_STATION)
         if _name_of_desktop().casefold() == _DESKTOP_OF_THE_USER:
             return  # Someone named it as a hidden one. The programs of the user stay as they are.
         try:
             self._library = ctypes.WinDLL(str(_DLL))
             self._hook = _kernel32.GetProcAddress(self._library._handle, b"Hook")
         except OSError:
-            logger.warning("Nothing can stay under the pointer in programs: %s", _DLL)
+            logger.warning("Programs work without tooltips and with the user's clipboard: %s", _DLL)
             logger.debug("The DLL could not be loaded", exc_info=True)
+        if name := os.environ.get(STATION_ENV):
+            try:
+                self._station = window_station.open_existing(name)
+                self._station_hash = _hash(name)
+            except OSError:
+                logger.warning("The window station %s could not be opened", name, exc_info=True)
 
     def load(self) -> None:
         """Load the DLL into the programs that do not have it yet. Never raises."""
@@ -100,11 +142,18 @@ class InProgram:
         except Exception:
             logger.warning("The DLL was not loaded into all programs", exc_info=True)
 
+    def has_own_clipboard(self, handle: int) -> bool:
+        """Whether the program of a window has just said that it uses the other clipboard."""
+        if not self._station or posted_input.thread_of(handle) not in self._hooks:
+            return False
+        return self._answer(handle) == self._station_hash
+
     def _load(self) -> None:
         windows = _windows_by_process()
         threads = {thread for found in windows.values() for thread in found}
         for thread in self._hooks.keys() - threads:
             _user32.UnhookWindowsHookEx(self._hooks.pop(thread))
+        self._tries = {it: tries for it, tries in self._tries.items() if it in windows}
         self._refused &= windows.keys()
         for process_id, found in windows.items():
             if process_id in self._refused:
@@ -128,6 +177,41 @@ class InProgram:
             else:
                 error = ctypes.WinError(ctypes.get_last_error())
                 logger.info("The DLL was not loaded into thread %s: %s", thread, error)
+        self._change_station(process_id, windows)
+
+    def _change_station(self, process_id: int, windows: dict[int, list[int]]) -> None:
+        tries = self._tries.get(process_id, 0)
+        handles = [
+            handle for thread in windows.keys() & self._hooks.keys() for handle in windows[thread]
+        ]
+        if not self._station or not handles or tries >= _MOST_TRIES:
+            return
+        self._tries[process_id] = _MOST_TRIES
+        if any(win32gui.GetClassName(it).startswith(_NEEDS_OWN_STATION) for it in handles):
+            return
+        process = win32api.OpenProcess(win32con.PROCESS_DUP_HANDLE, False, process_id)
+        station = win32api.DuplicateHandle(
+            win32api.GetCurrentProcess(),
+            self._station,
+            process,
+            0,
+            False,
+            win32con.DUPLICATE_SAME_ACCESS,
+        )
+        if self._answer(handles[0], int(station)) != self._station_hash:
+            self._tries[process_id] = tries + 1
+            logger.info("Process %s did not change to another clipboard", process_id)
+
+    def _answer(self, handle: int, station: int = 0) -> int | None:
+        """Ask the DLL for the window station of a program, after changing it if one is given."""
+        _user32.RemovePropW(handle, _STATION)
+        win32gui.PostMessage(handle, self._use_station, station, 0)
+        deadline = monotonic() + _ANSWER_SECONDS
+        while monotonic() < deadline:
+            if answer := _user32.GetPropW(handle, _STATION):
+                return answer
+            sleep(0.005)
+        return None
 
 
 def _windows_by_process() -> dict[int, dict[int, list[int]]]:

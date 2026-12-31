@@ -25,6 +25,8 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 
+from windows_mcp.desktop import window_station
+from windows_mcp.desktop.in_program import STATION_ENV
 from windows_mcp.infrastructure.audit import AUDIT_LOG_ENV
 
 logger = logging.getLogger(__name__)
@@ -62,8 +64,12 @@ def _name_of(desktop: Any) -> str:
     return win32service.GetUserObjectInformation(desktop, win32con.UOI_NAME)
 
 
-def _server_on(desktop: str) -> Client:
-    """Return a client of a new server on *desktop*. The server starts when it is first used."""
+def _server_on(desktop: str, station: str) -> Client:
+    """Return a client of a new server on *desktop*. The server starts when it is first used.
+
+    Programs there use the clipboard of the window station *station*, or that of the user if it is
+    empty.
+    """
     starter = Path(__file__).parent.parent / "desktop" / "_run_on_desktop.py"
     server = [sys.executable, "-m", "windows_mcp", "serve", "--transport", "stdio"]
     # Explicit, so that neither the user's configuration nor the environment changes them.
@@ -71,6 +77,7 @@ def _server_on(desktop: str) -> Client:
     environment = {
         **os.environ,
         HIDDEN_DESKTOP_ENV: "1",
+        STATION_ENV: station,
         "ANONYMIZED_TELEMETRY": "false",
         # This server has the call in its own log already.
         AUDIT_LOG_ENV: "",
@@ -88,6 +95,15 @@ def _server_on(desktop: str) -> Client:
     )
 
 
+def _new_station() -> str:
+    """Create a window station that lasts as long as this server, and return its name."""
+    try:
+        return window_station.name_of(window_station.create())
+    except OSError, pywintypes.error:
+        logger.warning("Hidden desktops share the clipboard of the user", exc_info=True)
+        return ""
+
+
 class HiddenDesktopMiddleware(Middleware):
     """Forward calls with desktop= and return the answer of the server on that desktop."""
 
@@ -95,6 +111,9 @@ class HiddenDesktopMiddleware(Middleware):
         self._servers: dict[str, Client] = {}
         self._idle_timers: dict[str, asyncio.TimerHandle] = {}
         self._calls: dict[str, int] = {}
+        #: The name of the window station with the clipboard of each desktop. This server keeps them,
+        #: so that a copied text is still there when the server on a desktop has ended.
+        self._stations: dict[str, str] = {}
 
     async def on_call_tool(self, context: MiddlewareContext, call_next: Callable) -> Any:
         tool = context.message.name
@@ -120,7 +139,9 @@ class HiddenDesktopMiddleware(Middleware):
             timer.cancel()
         client = self._servers.get(key)
         if client is None:
-            client = self._servers[key] = _server_on(desktop)
+            if key not in self._stations:
+                self._stations[key] = _new_station()
+            client = self._servers[key] = _server_on(desktop, self._stations[key])
         self._calls[key] = self._calls.get(key, 0) + 1
         try:
             # The transport keeps the server running between calls, and starts it again if it died.
