@@ -286,6 +286,27 @@ class TestInput:
 
         window.wait_for("menu item chosen", after=before)
 
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            pytest.param("Click", {}, id="click"),
+            pytest.param("Shortcut", {"shortcut": "enter"}, id="key"),
+        ],
+    )
+    def test_a_menu_stays_open_when_it_is_the_window_to_use(
+        self, use: Callable, window: RunningWindow, tool: str, arguments: dict
+    ) -> None:
+        use("Click", loc=background_of(window))
+        before = len(window.events())
+        use("Click", loc=place_of(window, window_program.BUTTON), button="right")
+        menu = window.wait_for("menu opened", after=before)[1]
+        if tool == "Click":
+            arguments = {"loc": place_of(window, window_program.MENU_ITEM, menu)}
+
+        use(tool, window=menu, **arguments)
+
+        window.wait_for("menu item chosen", after=before)
+
     def test_click_on_the_close_button(self, use: Callable, window: RunningWindow) -> None:
         before = len(window.events())
         _, top, right, _ = on_desktop(lambda: win32gui.GetWindowRect(window.handle))
@@ -500,3 +521,33 @@ def test_a_disabled_tool_stays_disabled_on_a_hidden_desktop(window: RunningWindo
 
     assert not succeeded
     assert "Unknown tool" in text
+
+
+@pytest.mark.parametrize(
+    ("window", "activated"),
+    [
+        pytest.param({}, True, id="main-window"),
+        pytest.param({"is_menu": True, "owner": 1}, False, id="menu"),
+        pytest.param({"is_menu": True, "class_name": "#32768"}, False, id="menu-of-windows-itself"),
+        pytest.param({"is_menu": True}, True, id="borderless-topmost-main-window"),
+        pytest.param({"owner": 1}, True, id="dialog"),
+    ],
+)
+def test_only_a_menu_is_not_made_active(
+    monkeypatch: pytest.MonkeyPatch, window: dict, activated: bool
+) -> None:
+    from windows_mcp.desktop import hidden_desktop
+    from windows_mcp.desktop.views import Status
+    from windows_mcp.desktop.window_list import WindowInfo
+    from windows_mcp.tree.views import BoundingBox
+
+    made_active: list[int] = []
+    monkeypatch.setattr(hidden_desktop.posted_input, "activate", made_active.append)
+    desktop = hidden_desktop.HiddenDesktop.__new__(hidden_desktop.HiddenDesktop)
+    box = BoundingBox(left=0, top=0, right=9, bottom=9, width=9, height=9)
+    values = {"title": "", "class_name": "", "process_id": 3, "process_name": "app.exe", **window}
+    desktop._target = WindowInfo(handle=2, status=Status.NORMAL, bounding_box=box, **values)
+
+    desktop._activate()
+
+    assert made_active == ([2] if activated else [])

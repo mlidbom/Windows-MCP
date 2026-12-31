@@ -58,21 +58,39 @@ class TestWindow:
         )
 
     def _child(
-        self, kind: str, text: str, number: int, place: tuple, style: int = 0, parent: int = 0
+        self,
+        kind: str,
+        text: str,
+        number: int,
+        place: tuple,
+        style: int = 0,
+        parent: int = 0,
+        extended: int = 0,
     ) -> int:
         style |= win32con.WS_CHILD | win32con.WS_VISIBLE | win32con.WS_TABSTOP
         return win32gui.CreateWindowEx(
-            0, kind, text, style, *place, parent or self.main, number, 0, None
+            extended, kind, text, style, *place, parent or self.main, number, 0, None
         )
 
     def _open_menu(self, x: int, y: int) -> None:
-        """A menu as Avalonia makes it: an owned tool window without a caption, not topmost."""
+        """A menu as Avalonia makes it: an owned tool window without a caption, not topmost.
+
+        It gets the clicks on its item itself, and closes when the main window is not active.
+        """
         if not self.menu:
             style, extended = win32con.WS_POPUP, win32con.WS_EX_TOOLWINDOW
             self.menu = self._create("Menu", "", style, extended, (x, y, 200, 50))
-            self._child("BUTTON", "Menu item", MENU_ITEM, (5, 5, 190, 40), parent=self.menu)
+            place, transparent = (5, 5, 190, 40), win32con.WS_EX_TRANSPARENT
+            self._child(
+                "BUTTON", "Menu item", MENU_ITEM, place, parent=self.menu, extended=transparent
+            )
         win32gui.ShowWindow(self.menu, win32con.SW_SHOWNOACTIVATE)
         record("menu opened", self.menu)
+
+    def _close_menu(self, reason: str) -> None:
+        if self.menu and win32gui.IsWindowVisible(self.menu):
+            win32gui.ShowWindow(self.menu, win32con.SW_HIDE)
+            record(reason)
 
     def _open_dialog(self) -> None:
         style = win32con.WS_POPUP | win32con.WS_CAPTION | win32con.WS_SYSMENU
@@ -91,14 +109,20 @@ class TestWindow:
                 record("row opened", win32gui.SendMessage(self.list, win32con.LB_GETCURSEL, 0, 0))
             elif number == BUTTON and notification == win32con.BN_CLICKED:
                 record("pressed")
-            elif number == MENU_ITEM and notification == win32con.BN_CLICKED:
-                win32gui.ShowWindow(self.menu, win32con.SW_HIDE)
-                record("menu item chosen")
             elif number == DIALOG_BUTTON and notification == win32con.BN_CLICKED:
                 win32gui.EnableWindow(self.main, True)
                 win32gui.DestroyWindow(self.dialog)
                 record("dialog closed")
             return 0
+        if window == self.menu and (
+            message == win32con.WM_LBUTTONUP
+            or (message == win32con.WM_KEYDOWN and wparam == win32con.VK_RETURN)
+        ):
+            self._close_menu("menu item chosen")
+            return 0
+        if message == win32con.WM_ACTIVATE and window == self.main:
+            if win32api.LOWORD(wparam) == win32con.WA_INACTIVE:
+                self._close_menu("menu closed")
         if message == win32con.WM_CONTEXTMENU and window == self.main:
             self._open_menu(*win32gui.GetCursorPos() if lparam == -1 else self._point(lparam))
             return 0

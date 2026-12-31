@@ -19,7 +19,7 @@ from windows_mcp.desktop import posted_input, window_capture
 from windows_mcp.desktop import window_list as win32_windows
 from windows_mcp.desktop.service import _EXTENDED_VKS, _MODIFIER_VKS, Desktop, _shortcut_to_vks
 from windows_mcp.desktop.views import Status
-from windows_mcp.desktop.window_list import WindowInfo
+from windows_mcp.desktop.window_list import _MENU_CLASSES, WindowInfo
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +150,15 @@ class HiddenDesktop(Desktop):
     def _refuse_if_blocked(self, x: int, y: int, action: str = "typed") -> None:
         pass  # select_window() did.
 
+    def _activate(self) -> None:
+        """Make the selected window active, but not a menu: a program closes its menus then."""
+        window = self._selected()
+        # A borderless main window that is topmost counts as a menu too. It has no owner, but
+        # neither do the menus of Windows itself.
+        is_menu = window.is_menu and (window.owner or window.class_name in _MENU_CLASSES)
+        if not is_menu:
+            posted_input.activate(window.handle)
+
     def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
         x, y = loc
         window = self._window_at(x, y)
@@ -158,7 +167,7 @@ class HiddenDesktop(Desktop):
             self._click_title_bar(window, part, button, clicks)
             return ""
         if window == self._selected().handle:
-            posted_input.activate(window)
+            self._activate()
         posted_input.click(window, x, y, button, clicks)
         return ""
 
@@ -207,7 +216,7 @@ class HiddenDesktop(Desktop):
 
     def _press(self, key: int, held: list[int]) -> None:
         window = self._selected().handle
-        posted_input.activate(window)
+        self._activate()
         focused = posted_input.focused_window(window)
         posted_input.press(focused, key, held, extended=key in _EXTENDED_VKS)
         posted_input.settle(window)
