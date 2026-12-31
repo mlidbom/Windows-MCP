@@ -32,6 +32,7 @@ from windows_mcp.uia import (
     HyperlinkControl,
     ImageControl,
     ListItemControl,
+    PaneControl,
     PatternId,
     PropertyId,
     Rect,
@@ -180,6 +181,28 @@ def _electron_window(*page: MagicMock) -> SimpleNamespace:
     return SimpleNamespace(root=window, document=document, requests={})
 
 
+def _window_with_a_web_view(*page: MagicMock) -> SimpleNamespace:
+    """Another program that shows a page, for example one made with Avalonia.
+
+    The page is in its window twice: in the window of the web view, and in the control for it.
+    """
+    window = _electron_window(*page)
+    window.document.GetCachedPropertyValue.side_effect = {
+        PropertyId.LegacyIAccessibleRoleProperty: ROLES[DocumentControl],
+        PropertyId.RuntimeIdProperty: (42, 5),
+    }.get
+    views = [_element(PaneControl, children=[window.document]) for _ in range(2)]
+    for view in views:
+        view.CachedClassName = "Chrome_WidgetWin_1"
+    window.root.ClassName = "Avalonia-1"
+    window.root.children = [
+        views[0],
+        _element(GroupControl, children=[views[1]]),
+        _button("Save", 0, 760),
+    ]
+    return window
+
+
 def _capture(
     monkeypatch: pytest.MonkeyPatch,
     window: SimpleNamespace,
@@ -246,6 +269,19 @@ def test_page_is_read_by_line_and_not_word_by_word(monkeypatch: pytest.MonkeyPat
     ]
     boxes = {node.name: node.bounding_box for node in tree_state.interactive_nodes}
     assert boxes["See ticket 7, then run fix()"].xyxy_to_string() == "(0,40,280,60)"
+    window.document.GetAllWordBoundingBoxes.assert_not_called()
+
+
+def test_page_in_another_program_is_read_by_line_and_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    window = _window_with_a_web_view(_text("See the ticket", 0, 40), _button("Close", 0, 80))
+
+    tree_state = _capture(monkeypatch, window)
+
+    assert sorted(_listed(tree_state)) == [
+        ("Button", "Close"),
+        ("Button", "Save"),
+        ("Word", "See the ticket"),
+    ]
     window.document.GetAllWordBoundingBoxes.assert_not_called()
 
 

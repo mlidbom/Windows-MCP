@@ -11,7 +11,7 @@ from windows_mcp.tree.cache_utils import (
 from windows_mcp.tree.budget import TreeElementBudget, resolve_max_tree_elements
 from windows_mcp.tree.host_process import is_host_window
 from windows_mcp.tree.utils import random_point_within_bounding_box
-from windows_mcp.tree.word_runs import PageText, is_chromium_window, is_clickable_part, merge_word_nodes_enabled, merge_word_runs
+from windows_mcp.tree.word_runs import PageText, is_chromium_window, is_chromium_window_class, is_clickable_part, merge_word_nodes_enabled, merge_word_runs
 from windows_mcp.tree import ia2 as ia2_traversal
 from typing import TYPE_CHECKING,Optional,Any
 from time import sleep,perf_counter
@@ -609,7 +609,10 @@ class Tree:
             # Checks to skip the nodes that are not interactive
             is_offscreen = node.CachedIsOffscreen
             control_type_name = node.CachedControlTypeName
-            # class_name = node.CachedClassName
+            if not is_chromium and control_type_name == "PaneControl" and is_chromium_window_class(node.CachedClassName):
+                # A web view in another program. Its page is read like that of an Electron app.
+                is_chromium = True
+                children_cache_req = self._children_cache_request(is_chromium)
             semantic_added = False
             is_interactive = False
 
@@ -1055,6 +1058,13 @@ class Tree:
                     # not just the size of the appended node lists.
                     break
                 try:
+                    if not is_browser and child.CachedAutomationId=="RootWebArea":
+                        # The page of a web view is in the tree of the program twice: in the window of
+                        # the web view and in the control that stands for it.
+                        page = _runtime_identity(child)
+                        if page is not None and page in self._pages:
+                            continue
+                        self._pages.add(page)
                     # Check if the child is a DOM element
                     if is_browser and child.CachedAutomationId=="RootWebArea":
                         bounding_box=child.CachedBoundingRectangle
@@ -1154,6 +1164,14 @@ class Tree:
             case _:
                 return window_name
 
+    def _children_cache_request(self, is_chromium:bool) -> Any:
+        """The request for the children of the elements in a window."""
+        request = CacheRequestFactory.create_tree_traversal_cache()
+        request.TreeScope = TreeScope.TreeScope_Element | TreeScope.TreeScope_Children
+        if is_chromium:
+            leave_out_offscreen(request, self.element_budget.out_of_time)
+        return request
+
     def get_nodes(self, handle: int, is_browser:bool=False, wait_time:float=0, use_dom:bool=False) -> tuple[list[TreeElementNode],list[ScrollElementNode],list[TextElementNode],Optional[SemanticNode]]:
         if use_dom and not is_browser:
             logger.debug("[Tree] Skipping non-browser window %s in use_dom mode", handle)
@@ -1168,9 +1186,6 @@ class Tree:
             # Create fresh cache requests for this traversal session
             element_cache_req = CacheRequestFactory.create_tree_traversal_cache()
             element_cache_req.TreeScope = TreeScope.TreeScope_Element
-
-            children_cache_req = CacheRequestFactory.create_tree_traversal_cache()
-            children_cache_req.TreeScope = TreeScope.TreeScope_Element | TreeScope.TreeScope_Children
 
             window_bounding_box=node.BoundingRectangle
 
@@ -1191,8 +1206,8 @@ class Tree:
             # Class name, not is_window_browser(): that helper matches Firefox and
             # misses Electron apps such as VS Code, Cursor, Slack, and Discord.
             is_chromium = is_chromium_window(node)
-            if is_chromium:
-                leave_out_offscreen(children_cache_req, self.element_budget.out_of_time)
+            children_cache_req = self._children_cache_request(is_chromium)
+            self._pages = set()
             self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent, is_chromium=is_chromium)
 
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
