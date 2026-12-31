@@ -20,7 +20,7 @@ BUTTON, FIELD, LIST, NOTES, CHOICE, PAGE = 101, 102, 103, 104, 105, 106
 MENU_ITEM, DIALOG_BUTTON = 201, 301
 TITLE = "Hidden desktop test window"
 LIST_ROWS = 200
-PALETTE, SECOND = "Palette", "Second window"
+PALETTE, SECOND, OWN_MENU = "Palette", "Second window", "Menu of its own"
 #: In the notes, this text moves the focus to the field, as if it opened a box to choose from.
 MOVES_FOCUS = "```"
 
@@ -34,7 +34,7 @@ class TestWindow:
     __test__ = False
 
     def __init__(self) -> None:
-        self.menu = self.dialog = self.palette = self.second = 0
+        self.menu = self.dialog = self.palette = self.second = self.own_menu = 0
         self.slow = False  # F7 changes it.
         self.main = self._create(
             "Main", TITLE, win32con.WS_OVERLAPPEDWINDOW, 0, (150, 150, 520, 460)
@@ -128,6 +128,15 @@ class TestWindow:
         win32gui.ShowWindow(self.second, win32con.SW_SHOW)
         record("second opened", self.second)
 
+    def _open_menu_of_its_own(self) -> None:
+        """A menu that is the active window while it is open, and closes when another one is."""
+        extended, place = win32con.WS_EX_TOPMOST, (300, 300, 1, 1)
+        self.own_menu = self._create(
+            "OwnMenu", OWN_MENU, win32con.WS_POPUP, extended, place, owned=False
+        )
+        win32gui.ShowWindow(self.own_menu, win32con.SW_SHOW)
+        record("own menu opened", self.own_menu)
+
     def _handle(self, window: int, message: int, wparam: int, lparam: int) -> int:
         if message == win32con.WM_COMMAND:
             number, notification = win32api.LOWORD(wparam), win32api.HIWORD(wparam)
@@ -151,6 +160,14 @@ class TestWindow:
         ):
             self._close_menu("menu item chosen")
             return 0
+        if window == self.own_menu:
+            if message == win32con.WM_KEYDOWN and wparam == win32con.VK_RETURN:
+                record("own menu item chosen")
+                win32gui.DestroyWindow(window)
+                return 0
+            if message == win32con.WM_ACTIVATE and win32api.LOWORD(wparam) == win32con.WA_INACTIVE:
+                record("own menu closed")
+                win32gui.PostMessage(window, win32con.WM_CLOSE, 0, 0)
         if message == win32con.WM_ACTIVATE and window == self.main:
             if win32api.LOWORD(wparam) == win32con.WA_INACTIVE:
                 self._close_menu("menu closed")
@@ -165,6 +182,8 @@ class TestWindow:
                 self._open_palette()
             elif wparam == win32con.VK_F4:
                 self._open_second()
+            elif wparam == win32con.VK_F9:
+                self._open_menu_of_its_own()
             elif wparam == win32con.VK_F7:
                 self.slow = not self.slow
             elif wparam == win32con.VK_F8:
@@ -182,7 +201,7 @@ class TestWindow:
             return 0
         if message == win32con.WM_CLOSE:
             record("closing", win32gui.GetWindowText(window))
-            if window in (self.palette, self.second):
+            if window in (self.palette, self.second, self.own_menu):
                 win32gui.DestroyWindow(window)
             return 0  # It stays open for the other tests.
         return win32gui.DefWindowProc(window, message, wparam, lparam)

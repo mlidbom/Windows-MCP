@@ -61,6 +61,14 @@ def _is_for_windows(key: int, held: list[int]) -> bool:
     return _CTRL in held and key == win32con.VK_ESCAPE
 
 
+def _names_program(name: int | str, window: WindowInfo) -> bool:
+    """Whether a name by which a window was found means its program."""
+    text = str(name).strip()
+    if text.isdecimal():
+        return window.handle != int(text) == window.process_id
+    return bool(win32_windows.windows_of_process(text, [window]))
+
+
 class HiddenDesktop(Desktop):
     """Reads and uses one window at a time on a desktop that nobody sees."""
 
@@ -70,6 +78,8 @@ class HiddenDesktop(Desktop):
     def __init__(self) -> None:
         super().__init__()
         self._target: WindowInfo | None = None
+        #: What find_windows() made of the name. The input can go to another window of the program.
+        self._main: WindowInfo | None = None
         self._menus: list[WindowInfo] = []
         try:
             # Before it changes a control, UI Automation gives it the focus. That fails on a desktop
@@ -93,8 +103,12 @@ class HiddenDesktop(Desktop):
     def get_screenshot(self, capture_rect: uia.Rect | None = None) -> Image.Image:
         raise ValueError("The window did not draw itself, and a hidden desktop shows no pixels")
 
-    def select_window(self, window: int | str) -> None:
+    def select_window(self, window: int | str, for_keys: bool = False) -> None:
         """Choose the window that the next input goes to.
+
+        Keys go to the active window of a program, as those of a person do, if *window* names the
+        program and not one of its windows. Making the main window active could close that one, such
+        as a menu in a window of its own.
 
         Raises:
             ValueError: If there is no such window or it takes no input now. The message says why.
@@ -104,7 +118,9 @@ class HiddenDesktop(Desktop):
         if not matches:
             names = ", ".join(f"{w.title} ({w.process_name})" for w in windows if w.title)
             raise ValueError(f"No window found for {window!r}. Open windows: {names or 'none'}")
-        target = matches[0]
+        target = self._main = matches[0]
+        if for_keys and _names_program(window, target):
+            target = self._active_window_of(target, windows)
         name = f"'{target.title or target.process_name}'"
         if target.status == Status.MINIMIZED:
             raise ValueError(f"The window {name} is minimized. Nothing was sent to it.")
@@ -122,6 +138,19 @@ class HiddenDesktop(Desktop):
             raise ValueError(f"The window {name} is disabled{by}. Nothing was sent to it.")
         self._target = target
         self._menus = window_capture.open_menus_of(target, windows)
+
+    @staticmethod
+    def _active_window_of(window: WindowInfo, windows: list[WindowInfo]) -> WindowInfo:
+        """The active window of the program of a window, or that window if none is active."""
+        active = posted_input.active_window(window.handle)
+        if active in (0, window.handle) or not win32gui.IsWindowVisible(active):
+            return window
+        for other in windows:
+            if other.handle == active:
+                return other
+        # Too small for the list of windows.
+        title, class_name = win32gui.GetWindowText(active), win32gui.GetClassName(active)
+        return replace(window, handle=active, title=title, class_name=class_name)
 
     def _selected(self) -> WindowInfo:
         if self._target is None:
@@ -228,7 +257,7 @@ class HiddenDesktop(Desktop):
             self._refuse_if_covered(x, y)
         posted_input.scroll(window, x, y, direction, wheel_times)
 
-    def shortcut(self, shortcut: str) -> None:
+    def shortcut(self, shortcut: str) -> str:
         *held, key = _shortcut_to_vks(shortcut)
         if _uses_clipboard(key, held):
             raise ValueError(
@@ -241,6 +270,10 @@ class HiddenDesktop(Desktop):
                 "Nothing was pressed."
             )
         self._press(key, held)
+        target = self._selected()
+        if target.handle == self._main.handle:
+            return ""
+        return f"It went to the active window, '{target.title}' (window={target.handle})."
 
     def _press(self, key: int, held: list[int]) -> None:
         window = self._selected().handle

@@ -527,10 +527,12 @@ def register(
         ctx: Context = None,
     ):
         desktop = get_desktop()
-        if window not in (None, ""):
-            desktop.select_window(window)
-        desktop.shortcut(shortcut)
-        return f"Pressed {shortcut}."
+        if window in (None, ""):
+            desktop.shortcut(shortcut)
+            return f"Pressed {shortcut}."
+        desktop.select_window(window, for_keys=True)
+        note = desktop.shortcut(shortcut)
+        return f"Pressed {shortcut}. {note}" if note else f"Pressed {shortcut}."
 
     @mcp.tool(
         name="Wait",

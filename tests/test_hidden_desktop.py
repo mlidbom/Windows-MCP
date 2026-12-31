@@ -556,6 +556,42 @@ class TestInput:
 
         assert on_desktop(lambda: win32gui.WindowFromPoint(tuple(place))) != second
 
+    def test_keys_for_the_program_go_to_its_active_window(
+        self, use: Callable, window: RunningWindow, open_window: Callable
+    ) -> None:
+        menu = open_window("f9", "own menu opened")
+        before = len(window.events())
+
+        answer = use("Shortcut", shortcut="enter")
+
+        window.wait_for("own menu item chosen", after=before)
+        assert f"'{window_program.OWN_MENU}' (window={menu})" in answer
+
+    def test_keys_for_a_certain_window_make_it_active(
+        self, use: Callable, window: RunningWindow, open_window: Callable
+    ) -> None:
+        open_window("f9", "own menu opened")
+        before = len(window.events())
+
+        answer = use("Shortcut", window=window.handle, shortcut="f6")
+
+        window.wait_for("key", win32con.VK_F6, [], after=before)
+        assert answer == "Pressed f6."
+
+    def test_keys_for_the_program_go_to_a_dialog(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        use("Click", loc=background_of(window))
+        before = len(window.events())
+        use("Shortcut", shortcut="f2")
+        dialog = window.wait_for("dialog opened", after=before)[1]
+
+        answer = use("Shortcut", shortcut="f6")
+
+        assert f"'Really?' (window={dialog})" in answer
+        use("Click", window=dialog, loc=place_of(window, window_program.DIALOG_BUTTON, dialog))
+        window.wait_for("dialog closed", after=before)
+
     def test_a_place_outside_the_window_is_refused(
         self, server: Server, window: RunningWindow
     ) -> None:

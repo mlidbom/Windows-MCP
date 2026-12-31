@@ -19,6 +19,7 @@ import win32process
 
 __all__ = [
     "activate",
+    "active_window",
     "click",
     "focused_window",
     "press",
@@ -262,9 +263,14 @@ def _shared_input(handle: int) -> Iterator[None]:
         _user32.AttachThreadInput(*threads, False)
 
 
+def active_window(handle: int) -> int:
+    """Return the active window of the thread that a window belongs to, or 0."""
+    return _threads_info(handle).active or 0
+
+
 def activate(handle: int) -> None:
     """Make a top-level window the active one of its program, as a real click does."""
-    if _threads_info(handle).active != handle:
+    if active_window(handle) != handle:
         with _shared_input(handle):
             _user32.SetActiveWindow(handle)
 

@@ -1767,7 +1767,7 @@ class Desktop:
             owner.record_step_current()
         return " ".join(note for note in notes if note)
 
-    def select_window(self, window: int | str) -> None:
+    def select_window(self, window: int | str, for_keys: bool = False) -> None:
         """Choose the window for the next input. Only HiddenDesktop sends input to one window."""
         raise ValueError(
             "window works only together with desktop, the name of a hidden desktop. Without it, "

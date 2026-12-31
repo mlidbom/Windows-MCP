@@ -1137,6 +1137,8 @@ someone works at the computer. This is not one of the virtual desktops of Task V
   its open menus. A dialog is a window of its own.
 - A click brings the window to the front first. If another window still covers the place, such as one that the
   window owns, nothing is clicked, and the error names the one in front.
+- If `window` is a process ID or name, `Shortcut` sends the keys to the active window of that program, such as a dialog
+  or a menu in a window of its own. The answer names it.
 - Nothing appears on the screen, and the mouse, keyboard, focus and clipboard of the user are left alone. The
   tools do not wait for control of the desktop, see [Desktop control](#desktop-control).
 - Clicks and keys are posted to the window as messages, because Windows gives real input only to the desktop that is
