@@ -254,9 +254,9 @@ def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
     # Without a pause: a window that asks to be told when the pointer leaves is told so at once,
     # because the real pointer is elsewhere, and may then drop the click. That is so in a program
     # that the DLL could not be loaded into (see in_program.py).
+    _point_at(control)
     settle(handle)  # The state of the keys has to change after what was posted before.
     with _only_held(handle, (), messages=1 + 2 * clicks):
-        _point_at(control)
         _post(control, win32con.WM_MOUSEMOVE, 0, inside)
         for index in range(clicks):
             _post(control, second if index % 2 else down, held, inside)

@@ -362,6 +362,17 @@ class TestInput:
         window.wait_for("pressed", after=before)
         assert ["tooltip clicked"] not in page.events()
 
+    def test_a_tooltip_is_not_scrolled_instead_of_what_it_covers(
+        self, use: Callable, window: RunningWindow, page: RunningWindow
+    ) -> None:
+        use("Click", loc=place_of(window, window_program.PAGE), clicks=0)
+        page.wait_for("pointer over page")
+
+        use("Scroll", loc=place_of(window, window_program.BUTTON))
+
+        page.wait_for("pointer left page")
+        assert ["page scrolled"] not in page.events()
+
     def test_a_tooltip_of_another_program_does_not_get_the_click(
         self, use: Callable, window: RunningWindow, page: RunningWindow, tmp_path: Path
     ) -> None:
@@ -541,6 +552,25 @@ class TestInput:
         use("Shortcut", shortcut="ctrl+v")
 
         assert text_of(window, window_program.NOTES) == "copied before"
+
+    def test_two_servers_share_the_clipboard_of_a_desktop(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        self._copy(use, window, "copied by one")
+        second = Server()
+        try:
+            notes = {"desktop": DESKTOP, "window": window.handle}
+            place = place_of(window, window_program.NOTES)
+            assert second.call("Type", **notes, loc=place, text="", clear=True)[0]
+
+            succeeded, text = second.call("Shortcut", **notes, shortcut="ctrl+v")
+
+            assert succeeded, text
+            assert text_of(window, window_program.NOTES) == "copied by one"
+        finally:
+            second.close()
+        use("Shortcut", shortcut="ctrl+v")
+        assert text_of(window, window_program.NOTES) == "copied by one" * 2
 
     @staticmethod
     def _copy(use: Callable, window: RunningWindow, text: str) -> None:

@@ -29,14 +29,12 @@ def test_the_handle_of_a_program_is_not_closed_in_the_server(
     duplicated = MagicMock(**{"Detach.return_value": 0x2BC})
     monkeypatch.setattr(in_program.win32api, "OpenProcess", MagicMock())
     monkeypatch.setattr(in_program.win32api, "DuplicateHandle", lambda *arguments: duplicated)
-    monkeypatch.setattr(in_program.win32gui, "GetClassName", lambda handle: "Window")
     answers: list[tuple[int, int]] = []
     loader = in_program.InProgram.__new__(in_program.InProgram)
     loader._station, loader._station_hash = 1, 2
-    loader._hooks, loader._tries = {7: 1}, {}
     loader._answer = lambda handle, station: answers.append((handle, station)) or 2
 
-    loader._change_station(3, {7: [5]})
+    loader._change_station(3, 5)
 
     assert answers == [(5, 0x2BC)]
     duplicated.Detach.assert_called_once_with()

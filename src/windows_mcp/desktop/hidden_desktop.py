@@ -273,7 +273,7 @@ class HiddenDesktop(Desktop):
     def _close_tooltip(self, x: int, y: int) -> None:
         """Move the pointer away, as it does on its way to the next place.
 
-        Otherwise a tooltip stays open, and gets the click on what it covers. It can belong to
+        Otherwise a tooltip stays open, and gets the input for what it covers. It can belong to
         another program too.
         """
         if (self._menus or self._covering(x, y)) and posted_input.leave():
@@ -321,6 +321,7 @@ class HiddenDesktop(Desktop):
         if not loc:
             raise ValueError("On a hidden desktop Scroll needs loc or label: it has no pointer.")
         x, y = loc
+        self._close_tooltip(x, y)
         window = self._window_at(x, y)
         self._uncover(x, y)
         posted_input.scroll(window, x, y, direction, wheel_times)
