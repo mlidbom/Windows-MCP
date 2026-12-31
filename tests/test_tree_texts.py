@@ -8,9 +8,16 @@ from unittest.mock import MagicMock
 import pytest
 
 from tests import test_tree_page_text as pages
-from windows_mcp.tree import service as tree_service
+from windows_mcp.tree.service import Tree
 from windows_mcp.tree.views import TreeState
-from windows_mcp.uia import ButtonControl, CustomControl, PaneControl, Rect, TextControl
+from windows_mcp.uia import (
+    ButtonControl,
+    CustomControl,
+    PaneControl,
+    PropertyId,
+    Rect,
+    TextControl,
+)
 
 
 def _capture(monkeypatch: pytest.MonkeyPatch, *elements: MagicMock, limit: int = 500) -> TreeState:
@@ -26,7 +33,7 @@ def _text(text: str, top: int) -> MagicMock:
 
 @pytest.fixture
 def lists_texts(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(tree_service.Tree, "lists_texts", True)
+    monkeypatch.setattr(Tree, "lists_texts", True)
 
 
 def test_texts_are_listed_where_they_are(
@@ -94,3 +101,26 @@ def test_controls_and_the_first_texts_count_more_at_the_limit(
         ("Button", "Search"),
     ]
     assert tree_state.truncated
+
+
+def test_a_menu_that_is_also_in_the_tree_of_its_owner_is_listed_once(
+    monkeypatch: pytest.MonkeyPatch, lists_texts: None
+) -> None:
+    window = pages._electron_window()
+    item = pages._button("Copy", 0, 40)
+    item.GetCachedPropertyValue.side_effect = {
+        PropertyId.LegacyIAccessibleRoleProperty: pages.ROLES[ButtonControl],
+        PropertyId.RuntimeIdProperty: (42, 7),
+    }.get
+    window.root.ClassName = "Avalonia-1"
+    window.root.children = [item]
+    other_windows = Tree.get_state
+    monkeypatch.setattr(
+        Tree,
+        "get_state",
+        lambda self, handle, others, **options: other_windows(self, 1, [2], **options),
+    )
+
+    tree_state = pages._capture(monkeypatch, window)
+
+    assert [node.name for node in tree_state.interactive_nodes] == ["Copy"]

@@ -106,6 +106,8 @@ class Tree:
     # Also list the plain texts of windows, for a caller that checks what a program shows. What is
     # scrolled out of sight is left out then: Avalonia does not report it as off-screen.
     lists_texts:bool=False
+    # What was listed in the windows before this one. Without texts, that is not looked at.
+    _in_other_windows:frozenset[tuple[int,...]]=frozenset()
 
     def __init__(self,desktop:'Desktop'):
         self.desktop=weakref.proxy(desktop)
@@ -161,6 +163,7 @@ class Tree:
             return None
 
     def get_state(self,active_window_handle:int|None,other_windows_handles:list[int],use_dom:bool=False,max_tree_elements:int|None=None,deadline:float|None=None)->TreeState:
+        self._in_other_windows = frozenset()
         # Reset DOM state to prevent leaks and stale data
         self.dom = None
         self.dom_bounding_box = None
@@ -964,7 +967,10 @@ class Tree:
                                 center = bounding_box.get_center()
                                 if not name and not is_browser:
                                     name = self._name_for_unnamed(node, control_type_name)
-                                if name:
+                                # An open menu or tooltip of Avalonia is in the tree of its owner too.
+                                if name and runtime_id not in self._in_other_windows:
+                                    if self.lists_texts:
+                                        self._in_this_window.add(runtime_id)
                                     tree_node=TreeElementNode(**{
                                         'name':name,
                                         'control_type':localized_control_type.title(),
@@ -1025,8 +1031,9 @@ class Tree:
                     and not is_chromium and current_semantic_node is not None):
                 text = node.CachedName.strip()
                 box = self.iou_bounding_box(window_bounding_box, element_bounding_box)
-                if (text and box.width > 0 and box.height > 0
+                if (text and box.width > 0 and box.height > 0 and runtime_id not in self._in_other_windows
                         and all(text != owner.CachedName.strip() for owner in text_owners)):
+                    self._in_this_window.add(runtime_id)
                     self._texts.append((current_semantic_node, len(current_semantic_node.children), text, box))
 
             # Semantic tree: promote named structural containers to tree nodes
@@ -1245,10 +1252,13 @@ class Tree:
             is_chromium = is_chromium_window(node)
             children_cache_req = self._children_cache_request(is_chromium)
             self._pages = set()
+            self._in_this_window:set[tuple[int,...]|None] = set()
             self._texts:list[tuple[SemanticNode,int,str,BoundingBox]] = []
             self.tree_traversal(node, window_bounding_box, window_name, is_browser, interactive_nodes, scrollable_nodes, dom_interactive_nodes, dom_informative_nodes, is_dom=False, is_dialog=False, element_cache_req=element_cache_req, children_cache_req=children_cache_req, current_semantic_node=traversal_parent, is_chromium=is_chromium)
 
             self._append_texts(window_name, interactive_nodes)
+            if self.lists_texts:
+                self._in_other_windows |= self._in_this_window - {None}
 
             # IA2 fallback: Firefox doesn't expose RootWebArea via UIA, so the traversal
             # above finds no DOM content. If this is a browser window and UIA gave us no

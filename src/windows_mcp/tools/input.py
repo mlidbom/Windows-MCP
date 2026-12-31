@@ -15,6 +15,7 @@ from windows_mcp.desktop.utils import (
     remove_private_use_chars,
     repair_surrogates,
 )
+from windows_mcp.desktop.views import Status
 from windows_mcp.infrastructure import with_analytics
 from windows_mcp.tree.host_process import host_exclusion_enabled
 from windows_mcp.tree.views import ScrollElementNode, format_failed_windows_list
@@ -216,6 +217,9 @@ def _matches_wait_condition(
         ):
             # It can be in the part that is missing.
             return False, f"text {text!r} was not found, but not all of the UI could be read"
+        captured = desktop_state.captured_window
+        if captured is not None and captured.status == Status.MINIMIZED:
+            return False, f"text {text!r} was not found, but nothing is read of a minimized window"
         for source in _iter_text_sources(desktop_state, window_name):
             if _text_matches(source, text):
                 return False, f"text {text!r} was still there"
@@ -571,7 +575,7 @@ def register(
     @mcp.tool(
         name="WaitFor",
         description=(
-            "Poll the accessibility tree until a condition holds: text_exists, text_gone, active_window, window_exists, window_closed, element_exists, element_enabled or focused_element. window_exists and window_closed match the title of any visible top-level window, dialogs and message boxes included. Provide text and/or window_name depending on the condition. Set use_dom=True for the text of a web page. Prefer this over repeated Snapshot calls while waiting. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it looks at that window there. text_gone is useful there for a text such as a progress message."
+            "Poll the accessibility tree until a condition holds: text_exists, text_gone, active_window, window_exists, window_closed, element_exists, element_enabled or focused_element. window_exists and window_closed match the title of any visible top-level window, dialogs and message boxes included. Provide text and/or window_name depending on the condition. Set use_dom=True for the text of a web page. Prefer this over repeated Snapshot calls while waiting. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it looks at that window there. Only there, text_gone waits until a text such as a progress message is no longer shown."
         ),
         annotations=ToolAnnotations(
             title="WaitFor",
@@ -602,6 +606,12 @@ def register(
         )
         desktop = get_desktop()
         if window in (None, ""):
+            if normalized == "text_gone":
+                raise ValueError(
+                    "text_gone works only together with desktop, the name of a hidden desktop, and "
+                    "window. Elsewhere the plain texts of programs are not read, so one that is "
+                    "still there would count as gone."
+                )
             window = None
         elif not desktop.uses_one_window:
             desktop.select_window(window)  # It says why that is not possible.

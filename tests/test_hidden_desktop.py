@@ -780,6 +780,31 @@ class TestInput:
         assert "after 1 attempt" not in gone
         assert "1 attempt" in there
 
+    @pytest.mark.parametrize("state", ["read-as-a-page", "minimized"])
+    def test_a_text_that_was_not_looked_for_is_not_gone(
+        self, server: Server, window: RunningWindow, state: str
+    ) -> None:
+        def show(command: int) -> None:
+            on_desktop(lambda: win32gui.ShowWindow(window.handle, command))
+
+        if state == "minimized":
+            show(win32con.SW_MINIMIZE)
+        try:
+            succeeded, text = server.call(
+                "WaitFor",
+                desktop=DESKTOP,
+                window=window.handle,
+                condition="text_gone",
+                text=window_program.TEXT,
+                use_dom=state == "read-as-a-page",
+                timeout=0.3,
+            )
+        finally:
+            show(win32con.SW_RESTORE)
+
+        assert not succeeded
+        assert "still there" in text if state == "read-as-a-page" else "minimized window" in text
+
     def test_wait_for_the_active_window(
         self, use: Callable, server: Server, window: RunningWindow, open_window: Callable
     ) -> None:

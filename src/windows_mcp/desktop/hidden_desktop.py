@@ -20,7 +20,7 @@ from windows_mcp.desktop import posted_input, window_capture
 from windows_mcp.desktop import window_list as win32_windows
 from windows_mcp.desktop.in_program import InProgram
 from windows_mcp.desktop.service import _EXTENDED_VKS, _MODIFIER_VKS, Desktop, _shortcut_to_vks
-from windows_mcp.desktop.views import DesktopState, Status
+from windows_mcp.desktop.views import Browser, DesktopState, Status
 from windows_mcp.desktop.window_list import _MENU_CLASSES, WindowInfo
 
 logger = logging.getLogger(__name__)
@@ -276,6 +276,9 @@ class HiddenDesktop(Desktop):
         if matches := win32_windows.find_windows(target, self._list_windows()):
             self._thread = posted_input.thread_of(matches[0].handle)
             self._keep_one_active()
+            if options.get("use_dom") and not Browser.has_process(matches[0].process_name):
+                # That reads only the pages of browsers. A page in a web view is read without it.
+                options["use_dom"] = False
         return super()._get_window_state(target, **options)
 
     def _close_tooltip(self, x: int, y: int) -> None:
