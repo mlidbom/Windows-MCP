@@ -160,18 +160,22 @@ def _is_cloaked(handle: int) -> bool:
     return value.value != 0
 
 
-def _is_menu(class_name: str, style: int, extended_style: int) -> bool:
+def _is_menu(class_name: str, style: int, extended_style: int, owner: int) -> bool:
     """True for an open menu or list: Win32, Qt popups and those a program draws itself.
 
     The last kind has no class of its own. It is a popup without a caption that is topmost or, like
-    the open list of a <select> in Edge, never takes the focus.
+    the open list of a <select> in Edge, never takes the focus. Those of Avalonia are neither, but
+    tool windows that belong to another window.
     """
     if class_name in _MENU_CLASSES or "popup" in class_name.lower():
         return True
     return bool(
         style & win32con.WS_POPUP
         and style & win32con.WS_CAPTION != win32con.WS_CAPTION
-        and extended_style & (win32con.WS_EX_TOPMOST | win32con.WS_EX_NOACTIVATE)
+        and (
+            extended_style & (win32con.WS_EX_TOPMOST | win32con.WS_EX_NOACTIVATE)
+            or (owner and extended_style & win32con.WS_EX_TOOLWINDOW)
+        )
     )
 
 
@@ -311,6 +315,7 @@ def list_windows() -> list[WindowInfo]:
                 elif uia.IsZoomed(handle):
                     status = Status.MAXIMIZED
                 display = None if minimized else _display_of(box, displays)
+                owner = win32gui.GetWindow(handle, win32con.GW_OWNER) or 0
                 windows.append(
                     WindowInfo(
                         handle=handle,
@@ -321,12 +326,13 @@ def list_windows() -> list[WindowInfo]:
                         status=status,
                         bounding_box=box,
                         z_order=len(windows),
-                        owner=win32gui.GetWindow(handle, win32con.GW_OWNER) or 0,
+                        owner=owner,
                         is_foreground=handle == foreground,
                         is_menu=_is_menu(
                             class_name,
                             win32gui.GetWindowLong(handle, win32con.GWL_STYLE),
                             extended_style,
+                            owner,
                         ),
                         display=display,
                         visible_percent=0

@@ -268,6 +268,18 @@ def test_excluded_process_is_not_listed_but_still_covers(
             id="menu-drawn-by-the-program",
         ),
         pytest.param(
+            FakeWindow(
+                1, style=win32con.WS_POPUP, extended_style=win32con.WS_EX_TOOLWINDOW, owner=2
+            ),
+            True,
+            id="menu-in-avalonia",
+        ),
+        pytest.param(
+            FakeWindow(1, style=win32con.WS_POPUP, extended_style=win32con.WS_EX_TOOLWINDOW),
+            False,
+            id="tool-window-of-no-other-window",
+        ),
+        pytest.param(
             FakeWindow(1, style=win32con.WS_POPUP, owner=2), False, id="borderless-tool-window"
         ),
         pytest.param(
