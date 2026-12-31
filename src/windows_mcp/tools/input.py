@@ -642,7 +642,7 @@ def register(
                 matched = _window_name_matches(title, window_name or text)
                 last_detail = f"active window {'matched' if matched else 'was'} {title!r}"
             elif window is not None:
-                gone = normalized == "text_gone"
+                gone, details = normalized == "text_gone", []
                 try:
                     for one in desktop.windows_to_watch(window):
                         desktop_state = desktop.get_state(
@@ -660,9 +660,12 @@ def register(
                         )
                         if matched != gone:  # A text is gone only if it is in none of them.
                             break
+                        details.append(last_detail)
                 except ValueError as error:  # It may not be open yet.
                     matched, last_detail = False, str(error).rstrip(".")
                 else:
+                    if not matched and not gone:
+                        last_detail = "; ".join(dict.fromkeys(details))
                     if matched and gone and attempts == 1:
                         # It can also be too early, before the text appears.
                         last_detail = f"text {text!r} was not there at the first look already"

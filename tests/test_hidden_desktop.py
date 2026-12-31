@@ -680,9 +680,51 @@ class TestInput:
         )
 
         assert not succeeded
-        assert "was disabled at the last Snapshot" in text
+        assert "is disabled. Nothing was sent to it" in text
         assert "pointer is at" in use("Click", label=label, clicks=0)
         assert "'firstabc'" not in use("Snapshot")
+
+    def test_a_label_works_once_its_control_is_enabled(
+        self, use: Callable, window: RunningWindow, dialog: int
+    ) -> None:
+        shown = use("Snapshot")
+        label = int(re.search(r"#(\d+)\][^\n]*edit[^\n]*\[disabled\]", shown)[1])
+        on_desktop(lambda: win32gui.PostMessage(dialog, win32con.WM_KEYDOWN, win32con.VK_F6, 0))
+        use("WaitFor", condition="element_enabled", text=window_program.LOCKED)
+
+        answer = use("Type", label=label, text="abc", clear=True)
+
+        assert "Field reads back 'abc'" in answer
+
+    def test_wait_for_looks_at_a_dialog_with_a_hidden_owner(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        use("Click", loc=background_of(window))
+        before = len(window.events())
+        use("Shortcut", shortcut="f12")
+        dialog = window.wait_for("dialog opened", after=before)[1]
+        try:
+            use("WaitFor", condition="element_exists", text="Yes")
+            use("WaitFor", condition="text_gone", text="No such text")
+        finally:
+            yes = place_of(window, window_program.DIALOG_BUTTON, dialog)
+            use("Click", window=dialog, loc=yes)
+
+    @pytest.mark.parametrize("name", ["process_id", "handle"])
+    def test_nothing_is_enabled_in_a_window_behind_a_dialog(
+        self, server: Server, window: RunningWindow, dialog: int, name: str
+    ) -> None:
+        succeeded, text = server.call(
+            "WaitFor",
+            desktop=DESKTOP,
+            window=getattr(window, name),
+            condition="element_enabled",
+            text="Press me",
+            timeout=0.3,
+        )
+
+        assert not succeeded
+        assert "element 'Press me' was disabled" in text
 
     def test_the_text_of_a_disabled_field_is_not_enabled(
         self, server: Server, window: RunningWindow, dialog: int

@@ -22,6 +22,7 @@ from windows_mcp.desktop.in_program import InProgram
 from windows_mcp.desktop.service import _EXTENDED_VKS, _MODIFIER_VKS, Desktop, _shortcut_to_vks
 from windows_mcp.desktop.views import Browser, DesktopState, Status
 from windows_mcp.desktop.window_list import _MENU_CLASSES, WindowInfo
+from windows_mcp.tree.views import TreeElementNode
 
 logger = logging.getLogger(__name__)
 
@@ -92,8 +93,8 @@ class HiddenDesktop(Desktop):
         #: What find_windows() made of the name. The input can go to another window of the program.
         self._main: WindowInfo | None = None
         self._thread = 0
-        #: The name of the disabled control that the label of this call stands for.
-        self._disabled = ""
+        #: The control that the label of this call stands for, if it was disabled.
+        self._disabled: TreeElementNode | None = None
         self._in_program = InProgram()
         self.tree.lists_texts = True
         self._menus: list[WindowInfo] = []
@@ -135,7 +136,7 @@ class HiddenDesktop(Desktop):
             ValueError: If there is no such window or it takes no input now. The message says why.
         """
         self._in_program.load()
-        self._disabled = ""
+        self._disabled = None
         windows = self._list_windows()
         matches = win32_windows.find_windows(window, windows)
         if not matches:
@@ -203,10 +204,11 @@ class HiddenDesktop(Desktop):
             raise ValueError(f"No window found for {window!r}")
         main, found = matches[0].handle, []
         if _names_program(window, matches[0]) and (dialog := self._dialog_of(matches[0], windows)):
-            # A dialog that another one has opened belongs to that one.
-            handle = dialog.handle
+            # A dialog that another one has opened belongs to that one. An owner can be hidden.
+            shown, handle = {it.handle for it in windows}, dialog.handle
             while handle and handle != main:
-                found.insert(0, handle)
+                if handle in shown:
+                    found.insert(0, handle)
                 handle = win32gui.GetWindow(handle, win32con.GW_OWNER)
         return [main, *found]
 
@@ -247,16 +249,30 @@ class HiddenDesktop(Desktop):
             raise ValueError("the last Snapshot was of another window")
         nodes = self.desktop_state.tree_state.interactive_nodes
         if 0 <= label < len(nodes) and nodes[label].metadata.get("is_disabled"):
-            self._disabled = nodes[label].name
+            self._disabled = nodes[label]
         return super().get_coordinates_from_label(label)
 
     def _refuse_if_disabled(self) -> None:
-        """Refuse input to the label of a disabled control: keys would go to another one."""
-        if self._disabled:
-            raise ValueError(
-                f"'{self._disabled}' was disabled at the last Snapshot. Nothing was sent to it. "
-                "Click with clicks=0 only moves the pointer there, for example to see a tooltip."
-            )
+        """Refuse input to the label of a disabled control: keys would go to another one.
+
+        It can be enabled by now, for example after a dialog was filled in.
+        """
+        label = self._disabled
+        if label is None:
+            return
+        state = self.get_state(use_vision=False, window=self._selected().handle)
+        for node in state.tree_state.interactive_nodes:
+            if (node.name, node.control_type, node.bounding_box) == (
+                label.name,
+                label.control_type,
+                label.bounding_box,
+            ) and not node.metadata.get("is_disabled"):
+                return
+        raise ValueError(
+            f"'{label.name}' is disabled. Nothing was sent to it. If it has moved, take a new "
+            "Snapshot. Click with clicks=0 only moves the pointer there, for example to see a "
+            "tooltip."
+        )
 
     def _window_at(self, x: int, y: int) -> int:
         """The selected window or one of its open menus, whichever is in front at (x, y)."""
@@ -365,6 +381,9 @@ class HiddenDesktop(Desktop):
             state.capture_notes.append(note)
         if disabled := self._why_disabled(state.captured_window):
             state.capture_notes.append(disabled)
+            # Only the window itself says so, and not what is in it.
+            for node in state.tree_state.interactive_nodes:
+                node.metadata["is_disabled"] = True
         return state
 
     def _close_tooltip(self, x: int, y: int) -> None:

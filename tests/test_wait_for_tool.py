@@ -168,6 +168,16 @@ def test_wait_for_says_that_a_text_was_never_there() -> None:
     assert "was not there at the first look already" in result
 
 
+def test_the_error_names_the_window_that_still_has_the_text() -> None:
+    desktop = FakeDesktop([_state(dom_texts=["Main"]), _state(dom_texts=["Searching..."])])
+    desktop.uses_one_window = True
+    desktop.windows_to_watch = lambda window: [1, 2]
+    wait_for = _register_tools(desktop)["WaitFor"]
+
+    with pytest.raises(TimeoutError, match="text 'searching' was still there"):
+        asyncio.run(wait_for(condition="text_gone", text="searching", window=1, timeout=0.01))
+
+
 def test_no_text_is_gone_where_texts_are_not_read() -> None:
     wait_for = _register_tools(FakeDesktop([_state()]))["WaitFor"]
 

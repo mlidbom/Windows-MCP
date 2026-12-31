@@ -62,7 +62,14 @@ class TestWindow:
         win32gui.ShowWindow(self.main, win32con.SW_SHOW)
 
     def _create(
-        self, name: str, title: str, style: int, extended: int, place: tuple, owned: bool = True
+        self,
+        name: str,
+        title: str,
+        style: int,
+        extended: int,
+        place: tuple,
+        owned: bool = True,
+        owner: int = 0,
     ) -> int:
         window_class = win32gui.WNDCLASS()
         window_class.lpszClassName = f"{CLASS_PREFIX}HiddenDesktopTest{name}"
@@ -73,7 +80,7 @@ class TestWindow:
             win32gui.RegisterClass(window_class)
         except win32gui.error:
             pass  # This window was open before.
-        owner = getattr(self, "main", 0) if owned else 0
+        owner = owner or (getattr(self, "main", 0) if owned else 0)
         return win32gui.CreateWindowEx(
             extended, window_class.lpszClassName, title, style, *place, owner, 0, 0, None
         )
@@ -113,13 +120,15 @@ class TestWindow:
             win32gui.ShowWindow(self.menu, win32con.SW_HIDE)
             record(reason)
 
-    def _open_dialog(self) -> None:
+    def _open_dialog(self, owner: int = 0) -> None:
         style = win32con.WS_POPUP | win32con.WS_CAPTION | win32con.WS_SYSMENU
-        self.dialog = self._create("Dialog", "Really?", style, 0, (250, 250, 260, 140))
+        place = (250, 250, 260, 140)
+        self.dialog = self._create("Dialog", "Really?", style, 0, place, owner=owner)
         self._child("BUTTON", "Yes", DIALOG_BUTTON, (20, 20, 100, 36), parent=self.dialog)
         self._child("EDIT", "first", 0, (20, 64, 90, 24), parent=self.dialog)
         disabled = self._child("EDIT", LOCKED, 0, (130, 64, 90, 24), parent=self.dialog)
         win32gui.EnableWindow(disabled, False)
+        self.locked = disabled
         win32gui.EnableWindow(self.main, False)
         win32gui.ShowWindow(self.dialog, win32con.SW_SHOW)
         record("dialog opened", self.dialog)
@@ -170,6 +179,9 @@ class TestWindow:
         ):
             self._close_menu("menu item chosen")
             return 0
+        if window == self.dialog and message == win32con.WM_KEYDOWN and wparam == win32con.VK_F6:
+            win32gui.EnableWindow(self.locked, True)
+            return 0
         if window == self.second and message == win32con.WM_KEYDOWN and wparam == win32con.VK_F4:
             win32gui.ShowWindow(window, win32con.SW_HIDE)
             return 0
@@ -195,6 +207,9 @@ class TestWindow:
             record("key", wparam, self._held_keys())
             if wparam == win32con.VK_F2:
                 self._open_dialog()
+            elif wparam == win32con.VK_F12:
+                hidden = self._create("Hidden", "", win32con.WS_POPUP, 0, (0, 0, 100, 100))
+                self._open_dialog(owner=hidden)
             elif wparam == win32con.VK_F3:
                 self._open_palette()
             elif wparam == win32con.VK_F4:
