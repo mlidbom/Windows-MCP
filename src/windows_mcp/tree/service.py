@@ -579,6 +579,19 @@ class Tree:
             return 0
         return dom_node.bounding_box.width*dom_node.bounding_box.height
 
+    @staticmethod
+    def _name_for_unnamed(node: Control, control_type_name: str) -> str:
+        """What to list a control as that has no name, or "" to leave it out.
+
+        In Avalonia and WPF the AutomationId is the name of the control in the code. Win32 numbers
+        its controls instead, which says nothing. A text box is listed in any case: without a
+        name its text and its place would be missing.
+        """
+        automation_id = (node.CachedAutomationId or '').strip()
+        if automation_id and not automation_id.isdecimal():
+            return automation_id
+        return '(unnamed)' if control_type_name in ('EditControl', 'DocumentControl') else ''
+
     def tree_traversal(self, node: Control, window_bounding_box:Rect, window_name:str, is_browser:bool,
                     interactive_nodes:Optional[list[TreeElementNode]]=None, scrollable_nodes:Optional[list[ScrollElementNode]]=None,
                     dom_interactive_nodes:Optional[list[TreeElementNode]]=None, dom_informative_nodes:Optional[list[TextElementNode]]=None,
@@ -941,6 +954,8 @@ class Tree:
                             else:
                                 bounding_box=self.iou_bounding_box(window_bounding_box,element_bounding_box)
                                 center = bounding_box.get_center()
+                                if not name and not is_browser:
+                                    name = self._name_for_unnamed(node, control_type_name)
                                 if name:
                                     tree_node=TreeElementNode(**{
                                         'name':name,
