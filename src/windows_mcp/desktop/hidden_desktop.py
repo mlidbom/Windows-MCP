@@ -4,6 +4,7 @@ tools/hidden_desktop.py starts such a server and sends it the calls that name it
 names a window too, and acts on that window only.
 """
 
+import logging
 import re
 from dataclasses import replace
 from time import monotonic, sleep
@@ -19,6 +20,8 @@ from windows_mcp.desktop import window_list as win32_windows
 from windows_mcp.desktop.service import _EXTENDED_VKS, _MODIFIER_VKS, Desktop, _shortcut_to_vks
 from windows_mcp.desktop.views import Status
 from windows_mcp.desktop.window_list import WindowInfo
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["HiddenDesktop"]
 
@@ -40,7 +43,10 @@ def _uses_clipboard(key: int, held: list[int]) -> bool:
     if _ALT in held:
         return False  # Ctrl+Alt types characters on many keyboards.
     if _CTRL in held:
-        return key in (ord("C"), ord("X"), ord("V"), win32con.VK_INSERT)
+        # With Shift, C and V are variants of copy and paste, but X is something else.
+        if key == ord("X"):
+            return _SHIFT not in held
+        return key in (ord("C"), ord("V"), win32con.VK_INSERT)
     return _SHIFT in held and key in (win32con.VK_INSERT, win32con.VK_DELETE)
 
 
@@ -63,6 +69,12 @@ class HiddenDesktop(Desktop):
         super().__init__()
         self._target: WindowInfo | None = None
         self._menus: list[WindowInfo] = []
+        try:
+            # Before it changes a control, UI Automation gives it the focus. That fails on a desktop
+            # that is not shown, but only after two seconds.
+            uia.core._AutomationClient.instance().IUIAutomation.AutoSetFocus = False
+        except Exception:  # A version of Windows without IUIAutomation2.
+            logger.debug("UI Automation keeps setting the focus", exc_info=True)
 
     def _list_windows(self) -> list[WindowInfo]:
         # Nothing covers a window for input that is sent to the window itself.
@@ -148,7 +160,7 @@ class HiddenDesktop(Desktop):
         if window == self._selected().handle:
             posted_input.activate(window)
         posted_input.click(window, x, y, button, clicks)
-        posted_input.settle(window)
+        posted_input.settle(window, 1 + 2 * clicks)
         return ""
 
     def _click_title_bar(self, window: int, part: int, button: str, clicks: int) -> None:
@@ -179,7 +191,7 @@ class HiddenDesktop(Desktop):
         x, y = loc
         window = self._window_at(x, y)
         posted_input.scroll(window, x, y, direction, wheel_times)
-        posted_input.settle(window)
+        posted_input.settle(window, wheel_times)
 
     def shortcut(self, shortcut: str) -> None:
         *held, key = _shortcut_to_vks(shortcut)

@@ -138,10 +138,17 @@ def _pack(x: int, y: int) -> int:
     return (y & 0xFFFF) << 16 | (x & 0xFFFF)
 
 
-def settle(handle: int) -> None:
-    """Give a program the time to handle what was posted to it."""
+def settle(handle: int, messages: int = 1) -> None:
+    """Wait until a program has handled the last messages that were posted to it.
+
+    A program answers a sent message whenever it looks into its queue, and takes one posted
+    message at each look. One answer more than there are messages shows that it took them all.
+    """
     sleep(_SETTLE_SECONDS)
-    _ask(handle, win32con.WM_NULL)
+    for _ in range(messages + 1):
+        if _ask(handle, win32con.WM_NULL) is None:
+            return
+        sleep(0.001)  # So that the next one is not answered in the same look.
 
 
 @contextmanager
@@ -241,8 +248,11 @@ def focused_window(handle: int) -> int:
 
 
 @contextmanager
-def _held_down(handle: int, keys: Sequence[int]) -> Iterator[None]:
-    """Let a program see keys as held down, which it reads from its own state of the keyboard."""
+def _held_down(handle: int, keys: Sequence[int], messages: int) -> Iterator[None]:
+    """Let a program see keys as held down, which it reads from its own state of the keyboard.
+
+    They stay down until it has handled the *messages* that are posted meanwhile.
+    """
     if not keys:
         yield
         return
@@ -255,7 +265,7 @@ def _held_down(handle: int, keys: Sequence[int]) -> Iterator[None]:
         _user32.SetKeyboardState(pressed)
         try:
             yield
-            settle(handle)
+            settle(handle, messages)
         finally:
             _user32.SetKeyboardState(before)
 
@@ -274,7 +284,7 @@ def press(handle: int, key: int, held: Sequence[int] = (), *, extended: bool = F
     keys = (*held, key)
     alt = win32con.VK_MENU in keys and win32con.VK_CONTROL not in keys
     settle(handle)  # The state of the keys has to change after what was posted before.
-    with _held_down(handle, held):
+    with _held_down(handle, held, messages=2 * len(keys)):
         for it in keys:
             _post_key(handle, it, down=True, extended=extended and it == key, alt=alt)
         for it in reversed(keys):

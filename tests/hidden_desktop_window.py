@@ -6,12 +6,13 @@ It writes what happens to it to the log file, one JSON list per line.
 import json
 import os
 import sys
+import time
 
 import win32api
 import win32con
 import win32gui
 
-BUTTON, FIELD, LIST, NOTES, MENU_ITEM, DIALOG_BUTTON = 101, 102, 103, 104, 201, 301
+BUTTON, FIELD, LIST, NOTES, CHOICE, MENU_ITEM, DIALOG_BUTTON = 101, 102, 103, 104, 105, 201, 301
 TITLE = "Hidden desktop test window"
 LIST_ROWS = 200
 
@@ -28,6 +29,7 @@ class TestWindow:
 
     def __init__(self) -> None:
         self.menu = self.dialog = 0
+        self.slow = False  # F7 changes it.
         self.main = self._create(
             "Main", TITLE, win32con.WS_OVERLAPPEDWINDOW, 0, (150, 150, 520, 460)
         )
@@ -39,6 +41,7 @@ class TestWindow:
         self.list = self._child(
             "LISTBOX", "Rows", LIST, (20, 190, 200, 200), win32con.WS_VSCROLL | win32con.LBS_NOTIFY
         )
+        self._child("COMBOBOX", "", CHOICE, (240, 190, 160, 200), win32con.CBS_DROPDOWNLIST)
         for row in range(LIST_ROWS):
             win32gui.SendMessage(self.list, win32con.LB_ADDSTRING, 0, f"Row {row}")
         win32gui.ShowWindow(self.main, win32con.SW_SHOW)
@@ -109,6 +112,10 @@ class TestWindow:
             record("key", wparam, held)
             if wparam == win32con.VK_F2:
                 self._open_dialog()
+            elif wparam == win32con.VK_F7:
+                self.slow = not self.slow
+            elif self.slow:
+                time.sleep(0.2)
             return 0
         if message == win32con.WM_LBUTTONDOWN and window == self.main:
             win32gui.SetFocus(self.main)

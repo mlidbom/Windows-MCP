@@ -584,13 +584,14 @@ class Tree:
         """What to list a control as that has no name, or "" to leave it out.
 
         In Avalonia and WPF the AutomationId is the name of the control in the code. Win32 numbers
-        its controls instead, which says nothing. A text box is listed in any case: without a
-        name its text and its place would be missing.
+        its controls instead, which says nothing. A field to fill in is listed in any case:
+        without a name its content and its place would be missing.
         """
         automation_id = (node.CachedAutomationId or '').strip()
         if automation_id and not automation_id.isdecimal():
             return automation_id
-        return '(unnamed)' if control_type_name in ('EditControl', 'DocumentControl') else ''
+        fields = ('EditControl', 'DocumentControl', 'ComboBoxControl')
+        return '(unnamed)' if control_type_name in fields else ''
 
     def tree_traversal(self, node: Control, window_bounding_box:Rect, window_name:str, is_browser:bool,
                     interactive_nodes:Optional[list[TreeElementNode]]=None, scrollable_nodes:Optional[list[ScrollElementNode]]=None,

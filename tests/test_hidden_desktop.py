@@ -146,11 +146,12 @@ def test_snapshot_shows_the_window_and_its_controls(server: Server, window: Runn
     assert len(server.images) == 1
 
 
-def test_snapshot_lists_text_boxes_without_a_name(server: Server, window: RunningWindow) -> None:
+def test_snapshot_lists_fields_without_a_name(server: Server, window: RunningWindow) -> None:
     _, text = server.call("Snapshot", desktop=DESKTOP, window=window.handle)
 
     assert re.search(r'edit "\(unnamed\)"', text)  # The one with a single line.
     assert re.search(r'document "\(unnamed\)"', text)
+    assert re.search(r'combo box "\(unnamed\)"', text)
 
 
 def test_screenshot_shows_the_window_without_the_controls(
@@ -342,6 +343,7 @@ class TestInput:
             pytest.param("f5", win32con.VK_F5, [], id="key"),
             pytest.param("ctrl+b", ord("B"), ["ctrl"], id="ctrl"),
             pytest.param("ctrl+shift+f5", win32con.VK_F5, ["ctrl", "shift"], id="ctrl-shift"),
+            pytest.param("ctrl+shift+x", ord("X"), ["ctrl", "shift"], id="not-the-clipboard"),
         ],
     )
     def test_shortcut(
@@ -353,6 +355,18 @@ class TestInput:
         use("Shortcut", shortcut=shortcut)
 
         window.wait_for("key", key, held, after=before)
+
+    def test_a_slow_program_sees_the_key_that_is_held_down(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        use("Click", loc=background_of(window))
+        use("Shortcut", shortcut="f7")
+        before = len(window.events())
+
+        use("Shortcut", shortcut="ctrl+shift+b")
+
+        use("Shortcut", shortcut="f7")
+        window.wait_for("key", ord("B"), ["ctrl", "shift"], after=before)
 
     @pytest.mark.parametrize(
         ("shortcut", "reason"),
