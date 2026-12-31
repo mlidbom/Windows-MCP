@@ -31,8 +31,9 @@ __all__ = ["HiddenDesktop"]
 _NOWHERE = (-1_000_000, -1_000_000)
 #: How long a program gets to close a tooltip after the pointer has left.
 _TOOLTIP_SECONDS = 0.1
-#: Windows lays this over a corner of a hidden desktop. It covers no window for a person.
-_OVERLAY_OF_WINDOWS = "UAC_InputIndicatorOverlayWnd"
+#: Windows lays these over a corner of a hidden desktop. They belong to the process of a program
+#: there, but are no windows of it, and cover none for a person.
+_OVERLAYS_OF_WINDOWS = frozenset({"UAC_InputIndicatorOverlayWnd", "UAC Input Indicator"})
 #: What a click on a button of the title bar does. The rest of a title bar needs the real mouse.
 _TITLE_BAR_COMMANDS = {
     win32con.HTCLOSE: win32con.SC_CLOSE,
@@ -104,7 +105,11 @@ class HiddenDesktop(Desktop):
     def _list_windows(self) -> list[WindowInfo]:
         # Nobody can move a window aside here, so what others cover is listed too. A click there
         # brings the window to the front first, or is refused (see _uncover()).
-        return [replace(window, visible_percent=100) for window in super()._list_windows()]
+        return [
+            replace(window, visible_percent=100)
+            for window in super()._list_windows()
+            if window.class_name not in _OVERLAYS_OF_WINDOWS
+        ]
 
     def _click_reaches(self, x: int, y: int, handles: set[int]) -> bool:
         return True
@@ -205,7 +210,7 @@ class HiddenDesktop(Desktop):
         front = win32_windows.window_at(x, y)
         if front in (0, self._selected().handle, *(menu.handle for menu in self._menus)):
             return 0
-        return 0 if win32gui.GetClassName(front) == _OVERLAY_OF_WINDOWS else front
+        return 0 if win32gui.GetClassName(front) in _OVERLAYS_OF_WINDOWS else front
 
     def _uncover(self, x: int, y: int) -> None:
         """Bring the selected window to the front if another one covers it at (x, y).

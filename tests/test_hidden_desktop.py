@@ -793,7 +793,7 @@ class TestInput:
             succeeded, text = server.call(
                 "WaitFor",
                 desktop=DESKTOP,
-                window=window.handle,
+                window=window.process_id,
                 condition="text_gone",
                 text=window_program.TEXT,
                 use_dom=state == "read-as-a-page",
@@ -804,6 +804,20 @@ class TestInput:
 
         assert not succeeded
         assert "still there" in text if state == "read-as-a-page" else "minimized window" in text
+
+    def test_a_minimized_program_gets_no_keys(self, server: Server, window: RunningWindow) -> None:
+        on_desktop(lambda: win32gui.ShowWindow(window.handle, win32con.SW_MINIMIZE))
+        before = len(window.events())
+        try:
+            succeeded, text = server.call(
+                "Shortcut", desktop=DESKTOP, window=window.process_id, shortcut="f6"
+            )
+        finally:
+            on_desktop(lambda: win32gui.ShowWindow(window.handle, win32con.SW_RESTORE))
+
+        assert not succeeded
+        assert "is minimized" in text
+        assert window.events()[before:] == []
 
     def test_wait_for_the_active_window(
         self, use: Callable, server: Server, window: RunningWindow, open_window: Callable
