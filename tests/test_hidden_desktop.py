@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any, TypeVar
+from unittest.mock import MagicMock
 
 import pytest
 import win32con
@@ -463,12 +464,22 @@ def test_input_to_a_window_needs_a_hidden_desktop(
     assert "window works only together with desktop" in text
 
 
-def test_a_hidden_desktop_needs_no_control_of_the_shown_one() -> None:
-    from windows_mcp.__main__ import _build_mcp
+def test_a_hidden_desktop_needs_no_control_of_the_shown_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from windows_mcp import __main__ as wm
+    from windows_mcp import tools as tool_registry
+    from windows_mcp.desktop import control
     from windows_mcp.tools.control_notifications import ControlToolGate
     from windows_mcp.tools.hidden_desktop import HiddenDesktopMiddleware
 
-    kinds = [type(middleware) for middleware in _build_mcp().middleware]
+    # Leave no server behind for the other tests.
+    monkeypatch.setattr(wm, "_mcp", None)
+    monkeypatch.setattr(wm, "_control_notifier", None)
+    monkeypatch.setattr(tool_registry, "register_all", lambda *args, **kwargs: None)
+    monkeypatch.setattr(control, "get_controller", MagicMock)
+
+    kinds = [type(middleware) for middleware in wm._build_mcp().middleware]
 
     assert kinds.index(HiddenDesktopMiddleware) < kinds.index(ControlToolGate)
 
