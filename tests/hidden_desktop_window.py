@@ -1,6 +1,9 @@
-"""A window with real controls, for test_hidden_desktop.py. Usage: hidden_desktop_window.py <log file>
+"""A window with real controls, for test_hidden_desktop.py.
 
-It writes what happens to it to the log file, one JSON list per line.
+Usage: hidden_desktop_window.py <log file> [<window>]
+
+It writes what happens to it to the log file, one JSON list per line. With <window>, it is a page
+that fills that window of another process, as a web view does.
 """
 
 import ctypes
@@ -13,7 +16,8 @@ import win32api
 import win32con
 import win32gui
 
-BUTTON, FIELD, LIST, NOTES, CHOICE, MENU_ITEM, DIALOG_BUTTON = 101, 102, 103, 104, 105, 201, 301
+BUTTON, FIELD, LIST, NOTES, CHOICE, PAGE = 101, 102, 103, 104, 105, 106
+MENU_ITEM, DIALOG_BUTTON = 201, 301
 TITLE = "Hidden desktop test window"
 LIST_ROWS = 200
 #: In the notes, this text moves the focus to the field, as if it opened a box to choose from.
@@ -43,6 +47,8 @@ class TestWindow:
             "LISTBOX", "Rows", LIST, (20, 190, 200, 200), win32con.WS_VSCROLL | win32con.LBS_NOTIFY
         )
         self._child("COMBOBOX", "", CHOICE, (240, 190, 160, 200), win32con.CBS_DROPDOWNLIST)
+        # Avalonia puts a web view inside such a window.
+        self._child("STATIC", "", PAGE, (430, 20, 60, 60), extended=win32con.WS_EX_TRANSPARENT)
         for row in range(LIST_ROWS):
             win32gui.SendMessage(self.list, win32con.LB_ADDSTRING, 0, f"Row {row}")
         win32gui.ShowWindow(self.main, win32con.SW_SHOW)
@@ -165,7 +171,27 @@ class TestWindow:
         return win32api.LOWORD(lparam), win32api.HIWORD(lparam)
 
 
+def show_page(container: int) -> int:
+    """Fill a window of another process with one of this process."""
+
+    def handle(window: int, message: int, wparam: int, lparam: int) -> int:
+        if message in (win32con.WM_LBUTTONUP, win32con.WM_MOUSEWHEEL):
+            record("page clicked" if message == win32con.WM_LBUTTONUP else "page scrolled")
+            return 0
+        return win32gui.DefWindowProc(window, message, wparam, lparam)
+
+    window_class = win32gui.WNDCLASS()
+    window_class.lpszClassName = "HiddenDesktopTestPage"
+    window_class.lpfnWndProc = handle
+    win32gui.RegisterClass(window_class)
+    _, _, width, height = win32gui.GetClientRect(container)
+    style = win32con.WS_CHILD | win32con.WS_VISIBLE
+    return win32gui.CreateWindowEx(
+        0, window_class.lpszClassName, "", style, 0, 0, width, height, container, 0, 0, None
+    )
+
+
 if __name__ == "__main__":
-    window = TestWindow()
-    record("ready", window.main, os.getpid())
+    shown = show_page(int(sys.argv[2])) if len(sys.argv) > 2 else TestWindow().main
+    record("ready", shown, os.getpid())
     win32gui.PumpMessages()

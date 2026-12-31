@@ -77,7 +77,7 @@ class Server:
 class RunningWindow:
     """hidden_desktop_window.py on the hidden desktop."""
 
-    def __init__(self, log: Path) -> None:
+    def __init__(self, log: Path, *arguments: str) -> None:
         self._log = log
         self._starter = subprocess.Popen(
             [
@@ -89,6 +89,7 @@ class RunningWindow:
                 sys.executable,
                 window_program.__file__,
                 str(log),
+                *arguments,
             ],
             stdin=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW,
@@ -306,6 +307,20 @@ class TestInput:
         use(tool, window=menu, **arguments)
 
         window.wait_for("menu item chosen", after=before)
+
+    def test_click_and_scroll_reach_a_page_of_another_process(
+        self, use: Callable, window: RunningWindow, tmp_path: Path
+    ) -> None:
+        container = on_desktop(lambda: win32gui.GetDlgItem(window.handle, window_program.PAGE))
+        page = RunningWindow(tmp_path / "page.log", str(container))
+        try:
+            use("Click", loc=place_of(window, window_program.PAGE))
+            page.wait_for("page clicked")
+
+            use("Scroll", loc=place_of(window, window_program.PAGE))
+            page.wait_for("page scrolled")
+        finally:
+            page.close()
 
     def test_click_on_the_close_button(self, use: Callable, window: RunningWindow) -> None:
         before = len(window.events())

@@ -187,8 +187,21 @@ def title_bar_part_at(handle: int, x: int, y: int) -> int | None:
     return None if part in (None, win32con.HTCLIENT) or part <= 0 else part
 
 
+def _process_of(handle: int) -> int:
+    return win32process.GetWindowThreadProcessId(handle)[1]
+
+
 def _control_at(handle: int, place: tuple[int, int]) -> int:
     """Return the innermost child window at a place on the screen, or *handle* itself."""
+    # A web view belongs to the process of its browser. That of an Avalonia program is inside a
+    # transparent window, which is skipped below as if it let the click through to the program.
+    front = win32gui.WindowFromPoint(place)
+    if (
+        front
+        and win32gui.GetAncestor(front, win32con.GA_ROOT) == handle
+        and _process_of(front) != _process_of(handle)
+    ):
+        return front
     skip = win32con.CWP_SKIPINVISIBLE | win32con.CWP_SKIPDISABLED | win32con.CWP_SKIPTRANSPARENT
     while True:
         child = win32gui.ChildWindowFromPointEx(
