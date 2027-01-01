@@ -9,7 +9,7 @@ from ctypes import wintypes
 
 import win32security
 
-__all__ = ["create", "name_of", "name_of_own", "open_existing"]
+__all__ = ["create", "name_of", "name_of_own", "open_existing", "own"]
 
 _LOGON32_LOGON_NEW_CREDENTIALS = 9
 _LOGON32_PROVIDER_WINNT50 = 3
@@ -44,9 +44,14 @@ def name_of(station: int) -> str:
     return name.value
 
 
+def own() -> int:
+    """Return the handle of the window station of this process. It must not be closed."""
+    return _user32.GetProcessWindowStation()
+
+
 def name_of_own() -> str:
     """Return the name of the window station of this process, WinSta0 for a user who signed in."""
-    return name_of(_user32.GetProcessWindowStation())
+    return name_of(own())
 
 
 def create() -> int:

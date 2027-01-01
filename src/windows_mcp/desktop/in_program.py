@@ -17,6 +17,7 @@ program that the DLL cannot be loaded into still works, but without all that.
 """
 
 import ctypes
+import hashlib
 import logging
 import os
 from collections.abc import Callable
@@ -33,6 +34,7 @@ import win32process
 import win32service
 
 from windows_mcp.desktop import posted_input, window_station
+from windows_mcp.infrastructure.config import CONFIG_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +93,26 @@ def _hash(name: str) -> int:
     return value
 
 
+def _copy_for_this_version() -> Path:
+    """Copy the DLL to a path that no other version of it has, and return that path.
+
+    A program keeps the DLL until it ends, which can be after an update of this server. Windows
+    takes another DLL at the same path for the one that the program has, and would call it at an
+    address of the new one.
+    """
+    content = _DLL.read_bytes()
+    copy = CONFIG_DIR / "in-program" / f"{hashlib.sha256(content).hexdigest()[:16]}.dll"
+    if not copy.is_file() or copy.read_bytes() != content:
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        written = copy.with_suffix(f".{os.getpid()}")
+        written.write_bytes(content)
+        try:
+            written.replace(copy)
+        except PermissionError:  # Another server was faster, and has loaded it already.
+            written.unlink()
+    return copy
+
+
 def _runs_the_dll(process_id: int) -> bool:
     """Whether a process is a 64-bit one for x64, as the DLL is.
 
@@ -120,13 +142,15 @@ class InProgram:
         self._station_hash = 0
         self._users_station = _hash(window_station.name_of_own())
         self._hooks: dict[int, int] = {}  # By thread.
-        self._tries: dict[int, int] = {}  # To change the window station, by process.
+        self._staying: set[int] = set()  # The programs that need the window station of the user.
+        #: To change the window station, by process and by whether it is among these.
+        self._tries: dict[tuple[int, bool], int] = {}
         self._refused: set[int] = set()
         self._use_station = win32gui.RegisterWindowMessage(_USE_STATION)
         if _name_of_desktop().casefold() == _DESKTOP_OF_THE_USER:
             return  # Someone named it as a hidden one. The programs of the user stay as they are.
         try:
-            self._library = ctypes.WinDLL(str(_DLL))
+            self._library = ctypes.WinDLL(str(_copy_for_this_version()))
             self._hook = _kernel32.GetProcAddress(self._library._handle, b"Hook")
         except OSError:
             logger.warning("Programs work without tooltips and with the user's clipboard: %s", _DLL)
@@ -158,7 +182,8 @@ class InProgram:
         threads = {thread for found in windows.values() for thread in found}
         for thread in self._hooks.keys() - threads:
             _user32.UnhookWindowsHookEx(self._hooks.pop(thread))
-        self._tries = {it: tries for it, tries in self._tries.items() if it in windows}
+        self._staying &= windows.keys()
+        self._tries = {it: tries for it, tries in self._tries.items() if it[0] in windows}
         self._refused &= windows.keys()
         for process_id, found in windows.items():
             if process_id in self._refused:
@@ -185,27 +210,31 @@ class InProgram:
                 logger.info("The DLL was not loaded into thread %s: %s", thread, error)
 
     def _change_stations(self, windows: dict[int, dict[int, list[int]]]) -> None:
-        """Give the programs that still use the clipboard of the user another one, all the same."""
-        shared: list[tuple[int, int]] = []
+        """Give the programs that still use the clipboard of the user another one, all the same.
+
+        Those that need the window station of the user go back to it if they were moved. That
+        happens if they showed something else first, such as a message box of Windows.
+        """
+        users, shared = window_station.own(), []
         for process_id, found in windows.items():
             handles = [it for thread in found.keys() & self._hooks.keys() for it in found[thread]]
-            tries = self._tries.get(process_id, 0)
+            if any(_class_of(it).startswith(_NEED_OWN_STATION) for it in handles):
+                self._staying.add(process_id)
+            stays = process_id in self._staying
+            tries = self._tries.get((process_id, stays), 0)
             if not handles or tries >= _MOST_TRIES:
                 continue
-            if any(_class_of(it).startswith(_NEED_OWN_STATION) for it in handles):
-                self._tries[process_id] = _MOST_TRIES
-                continue
             answer = self._answer(handles[0])
-            self._tries[process_id] = tries + 1 if answer is None else _MOST_TRIES
-            if answer == self._users_station:
+            self._tries[process_id, stays] = tries + 1 if answer is None else _MOST_TRIES
+            if stays:
+                if answer not in (None, self._users_station):
+                    self._change_station(process_id, handles[0], users, self._users_station)
+            elif answer == self._users_station:
                 shared.append((process_id, handles[0]))
             elif answer is not None:
                 self._use_that_of_another_server(answer)
         for process_id, handle in shared if self._station else ():
-            try:
-                self._change_station(process_id, handle)
-            except pywintypes.error as error:  # It has ended, or has higher rights.
-                logger.info("Process %s keeps the user's clipboard: %s", process_id, error)
+            self._change_station(process_id, handle, self._station, self._station_hash)
 
     def _use_that_of_another_server(self, station_hash: int) -> None:
         """Use the window station that a program got from another server on this desktop.
@@ -218,19 +247,25 @@ class InProgram:
             if _hash(name) == station_hash:
                 self._station, self._station_hash = window_station.open_existing(name), station_hash
 
-    def _change_station(self, process_id: int, handle: int) -> None:
-        process = win32api.OpenProcess(win32con.PROCESS_DUP_HANDLE, False, process_id)
-        # The handle is one of the program. The object that comes with it would close the handle with
-        # the same number in this process, so it must not keep it.
-        station = win32api.DuplicateHandle(
-            win32api.GetCurrentProcess(),
-            self._station,
-            process,
-            0,
-            False,
-            win32con.DUPLICATE_SAME_ACCESS,
-        ).Detach()
-        if self._answer(handle, station) != self._station_hash:
+    def _change_station(
+        self, process_id: int, handle: int, station: int, station_hash: int
+    ) -> None:
+        try:
+            process = win32api.OpenProcess(win32con.PROCESS_DUP_HANDLE, False, process_id)
+            # The handle is one of the program. The object that comes with it would close the handle
+            # with the same number in this process, so it must not keep it.
+            duplicate = win32api.DuplicateHandle(
+                win32api.GetCurrentProcess(),
+                station,
+                process,
+                0,
+                False,
+                win32con.DUPLICATE_SAME_ACCESS,
+            ).Detach()
+        except pywintypes.error as error:  # It has ended, or has higher rights.
+            logger.info("Process %s keeps its clipboard: %s", process_id, error)
+            return
+        if self._answer(handle, duplicate) != station_hash:
             logger.info("Process %s did not change to another clipboard", process_id)
 
     def _answer(self, handle: int, station: int = 0) -> int | None:

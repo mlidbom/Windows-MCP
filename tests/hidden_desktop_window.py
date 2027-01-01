@@ -235,6 +235,14 @@ class TestWindow:
                 self._open_menu_of_its_own()
             elif wparam == win32con.VK_F1:
                 record("pointer", *self._pointer())
+            elif wparam == win32con.VK_F14:
+                # As a program does that shows a message box of Windows before its first window.
+                name = win32gui.WNDCLASS()
+                name.lpszClassName = "HwndWrapper[HiddenDesktopTest]"
+                name.lpfnWndProc = self._handle
+                win32gui.RegisterClass(name)
+                wpf = self._child(name.lpszClassName, "", 0, (430, 90, 20, 20))
+                record("window of WPF opened", wpf)
             elif wparam == win32con.VK_F13:
                 menu = win32gui.CreatePopupMenu()
                 win32gui.AppendMenu(menu, win32con.MF_STRING, 1, "Item of Windows")

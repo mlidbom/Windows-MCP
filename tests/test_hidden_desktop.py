@@ -678,6 +678,24 @@ class TestInput:
         finally:
             window.close()
 
+    def test_a_program_that_turns_out_to_need_the_clipboard_of_the_user_gets_it_back(
+        self, server: Server, tmp_path: Path
+    ) -> None:
+        """Nothing that Java or WPF draws would appear otherwise."""
+        window = RunningWindow(tmp_path / "late.log")
+        call = {"desktop": DESKTOP, "window": window.handle}
+        try:
+            assert server.call("Shortcut", **call, shortcut="ctrl+c")[0]
+            assert server.call("Shortcut", **call, shortcut="f14")[0]
+            window.wait_for("window of WPF opened")
+
+            succeeded, text = server.call("Shortcut", **call, shortcut="ctrl+c")
+
+            assert not succeeded
+            assert "shares with the user" in text
+        finally:
+            window.close()
+
     def test_a_page_in_a_program_that_shares_the_clipboard_gets_the_keys_for_it(
         self, use: Callable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
