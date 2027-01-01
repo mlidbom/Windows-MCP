@@ -13,7 +13,6 @@ from typing import Any, Literal
 import pywintypes
 import win32con
 import win32gui
-import win32process
 from PIL import Image
 
 import windows_mcp.uia as uia
@@ -233,8 +232,11 @@ class HiddenDesktop(Desktop):
             if other.process_id == window.process_id or other.is_menu:
                 continue
             owner = other.owner
-            while owner and win32process.GetWindowThreadProcessId(owner)[1] != window.process_id:
-                owner = win32gui.GetWindow(owner, win32con.GW_OWNER)
+            try:
+                while owner and posted_input.process_of(owner) != window.process_id:
+                    owner = win32gui.GetWindow(owner, win32con.GW_OWNER)
+            except win32gui.error:
+                continue  # It was closed meanwhile.
             if owner:
                 found.append(other)
         return found

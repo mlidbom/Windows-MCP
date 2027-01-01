@@ -25,6 +25,7 @@ __all__ = [
     "focused_window",
     "leave",
     "press",
+    "process_of",
     "scroll",
     "settle",
     "thread_of",
@@ -200,7 +201,8 @@ def title_bar_part_at(handle: int, x: int, y: int) -> int | None:
     return None if part in (None, win32con.HTCLIENT) or part <= 0 else part
 
 
-def _process_of(handle: int) -> int:
+def process_of(handle: int) -> int:
+    """Return the process that a window belongs to."""
     return win32process.GetWindowThreadProcessId(handle)[1]
 
 
@@ -212,7 +214,7 @@ def _control_at(handle: int, place: tuple[int, int]) -> int:
     if (
         front
         and win32gui.GetAncestor(front, win32con.GA_ROOT) == handle
-        and _process_of(front) != _process_of(handle)
+        and process_of(front) != process_of(handle)
     ):
         return front
     skip = win32con.CWP_SKIPINVISIBLE | win32con.CWP_SKIPDISABLED | win32con.CWP_SKIPTRANSPARENT
