@@ -110,6 +110,38 @@ def test_an_empty_picture_is_an_error(win: SimpleNamespace) -> None:
         capture_window(target, [target], lambda part: Image.new("RGB", (part.width, part.height)))
 
 
+class TestHiddenDesktop:
+    """Nothing is on the screen, so a window that does not draw itself cannot be copied from it."""
+
+    @pytest.mark.parametrize(
+        "drawing", [None, Image.new("RGB", (400, 300))], ids=["fails", "black"]
+    )
+    def test_the_error_names_the_likely_reason(
+        self, win: SimpleNamespace, drawing: Image.Image | None
+    ) -> None:
+        win.drawings[1] = drawing
+        target = window(1)
+
+        with pytest.raises(ValueError, match="hardware acceleration"):
+            capture_window(target, [target], None)
+
+    def test_a_hung_program_is_not_answering(self, win: SimpleNamespace) -> None:
+        win.hung = {1}
+        target = window(1)
+
+        with pytest.raises(ValueError, match="is not answering right now"):
+            capture_window(target, [target], None)
+
+    def test_an_empty_tooltip_is_no_error(self, win: SimpleNamespace) -> None:
+        tooltip = window(2, is_menu=True, owner=1)
+        target = window(1, z_order=1)
+        win.drawings[2] = Image.new("RGB", (400, 300))
+
+        capture = capture_window(target, [tooltip, target], None)
+
+        assert (win.drawn, capture.menus) == ([1, 2], [tooltip])
+
+
 class TestHungProgram:
     def test_rounded_visibility_does_not_authorize_screen_copy(self, win, monkeypatch):
         win.hung = {1}

@@ -822,7 +822,9 @@ class Desktop:
             capture = window_capture.capture_window(
                 window,
                 windows,
-                lambda part: self.get_screenshot(
+                None
+                if self.uses_one_window
+                else lambda part: self.get_screenshot(
                     uia.Rect(part.left, part.top, part.right, part.bottom)
                 ),
             )

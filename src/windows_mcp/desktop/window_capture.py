@@ -190,13 +190,21 @@ def _is_blank(image: Image.Image) -> bool:
 
 
 def _capture_one(
-    window: WindowInfo, grab_screen: GrabScreen, *, hung: bool, deadline: float
+    window: WindowInfo, grab_screen: GrabScreen | None, *, hung: bool, deadline: float
 ) -> tuple[Image.Image, bool]:
     """Prefer window pixels. Read the screen only when the target is unobstructed."""
     if not hung:
         image = _draw_window(window.handle, window.bounding_box, deadline)
-        if image is not None and not _is_blank(image):
+        # A menu or tooltip can be empty. If nothing is on the screen, that is all there is to see.
+        empty_is_fine = grab_screen is None and window.is_menu
+        if image is not None and (empty_is_fine or not _is_blank(image)):
             return image, False
+    if grab_screen is None:
+        raise ValueError(
+            f"{_describe(window)} did not draw anything that can be captured, and a hidden desktop "
+            "shows no pixels to copy instead. If the program draws with hardware acceleration, "
+            "such as Visual Studio, turn that off in its settings."
+        )
     if window.visible_percent < 100 or not is_fully_visible(window):
         raise ValueError("The window cannot be captured while it is covered or off screen.")
     image = grab_screen(window.bounding_box)
@@ -245,7 +253,7 @@ def _describe(window: WindowInfo) -> str:
 
 
 def capture_window(
-    window: WindowInfo, windows: list[WindowInfo], grab_screen: GrabScreen
+    window: WindowInfo, windows: list[WindowInfo], grab_screen: GrabScreen | None
 ) -> WindowCapture:
     """Take a picture of one window with its open menus, without changing the desktop.
 
@@ -255,7 +263,8 @@ def capture_window(
     Args:
         window: The window to capture, from :func:`list_windows`.
         windows: The whole list it comes from.
-        grab_screen: Copies a part of the screen, for windows that do not draw themselves.
+        grab_screen: Copies a part of the screen, for windows that do not draw themselves. None on
+            a desktop that is not shown.
 
     Returns:
         The picture and its position.
@@ -266,7 +275,7 @@ def capture_window(
     deadline = time.monotonic() + _CALL_TIMEOUT
     minimized = window.status == Status.MINIMIZED
     hung = is_hung(window.handle, deadline)
-    if hung and (minimized or window.visible_percent < 100):
+    if hung and (minimized or window.visible_percent < 100 or grab_screen is None):
         # The screen still shows the last state of a hung program, but only where nothing covers
         # it. A picture of other windows would mislead.
         raise ValueError(f"{_describe(window)} is not answering right now. Try again in a moment.")
@@ -304,7 +313,7 @@ def _shows_only_a_title_bar(image: Image.Image) -> bool:
 def _capture_shown(
     window: WindowInfo,
     windows: list[WindowInfo],
-    grab_screen: GrabScreen,
+    grab_screen: GrabScreen | None,
     *,
     hung: bool,
     deadline: float,
