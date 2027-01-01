@@ -1141,6 +1141,8 @@ someone works at the computer. This is not one of the virtual desktops of Task V
 - If `window` is a process ID or name, and a dialog blocks the main window of that program, the dialog is used. `Shortcut`
   sends the keys to whichever window is active, also to a menu in a window of its own. The answer names it. `WaitFor` looks
   at the dialog and at the window behind it.
+- `Snapshot` and `Screenshot` also name the windows that another process has opened for the program, such as a plugin in
+  an IDE. To use one, pass its number as `window`.
 - When the active window closes or hides itself, the next one of the program becomes active, as on the desktop that is
   shown. If that happens between two calls, the second one makes up for it.
 - Nothing appears on the screen, and the mouse, keyboard, focus and clipboard of the user are left alone. The

@@ -13,6 +13,7 @@ from typing import Any, Literal
 import pywintypes
 import win32con
 import win32gui
+import win32process
 from PIL import Image
 
 import windows_mcp.uia as uia
@@ -220,6 +221,24 @@ class HiddenDesktop(Desktop):
                 handle = win32gui.GetWindow(handle, win32con.GW_OWNER)
         return [main, *found]
 
+    @staticmethod
+    def _opened_by_others(window: WindowInfo, windows: list[WindowInfo]) -> list[WindowInfo]:
+        """The windows that belong to one of the program of a window, but to another process.
+
+        A plugin in an IDE can have such a window, for example. Nothing else tells of it, because
+        it does not count as one of the program.
+        """
+        found = []
+        for other in windows:
+            if other.process_id == window.process_id or other.is_menu:
+                continue
+            owner = other.owner
+            while owner and win32process.GetWindowThreadProcessId(owner)[1] != window.process_id:
+                owner = win32gui.GetWindow(owner, win32con.GW_OWNER)
+            if owner:
+                found.append(other)
+        return found
+
     def _note_on_other_window(self) -> str:
         """Say which window gets the input, if it is not the main one of the program."""
         target = self._selected()
@@ -387,6 +406,9 @@ class HiddenDesktop(Desktop):
         state = super()._get_window_state(target, **options)
         if note:
             state.capture_notes.append(note)
+        if others := self._opened_by_others(state.captured_window, windows):
+            names = ", ".join(f"{_title_of(it.handle)} (window={it.handle})" for it in others)
+            state.capture_notes.append(f"Another process has opened for this program: {names}.")
         if disabled := self._why_disabled(state.captured_window):
             state.capture_notes.append(disabled)
             # Only the window itself says so, and not what is in it.

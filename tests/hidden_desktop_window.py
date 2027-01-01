@@ -27,6 +27,7 @@ CLASS_PREFIX_ENV = "HIDDEN_DESKTOP_TEST_CLASS_PREFIX"
 CLASS_PREFIX = os.environ.get(CLASS_PREFIX_ENV, "")
 LIST_ROWS = 200
 PALETTE, SECOND, OWN_MENU = "Palette", "Second window", "Menu of its own"
+PAGE_WINDOW = "Window of the page"
 #: In the notes, this text moves the focus to the field, as if it opened a box to choose from.
 MOVES_FOCUS = "```"
 
@@ -296,6 +297,20 @@ def show_page(container: int) -> int:
     def handle(window: int, message: int, wparam: int, lparam: int) -> int:
         if message == win32con.WM_LBUTTONUP and win32api.GetKeyState(win32con.VK_CONTROL) < 0:
             record("page clicked with ctrl")
+            # As a plugin in an IDE does whose editor is a process of its own.
+            own = win32gui.CreateWindowEx(
+                0,
+                window_class.lpszClassName,
+                PAGE_WINDOW,
+                win32con.WS_POPUP | win32con.WS_CAPTION | win32con.WS_SYSMENU,
+                *(600, 200, 200, 120),
+                main,
+                0,
+                0,
+                None,
+            )
+            win32gui.ShowWindow(own, win32con.SW_SHOWNOACTIVATE)
+            record("window opened", own)
             return 0
         if message in (win32con.WM_LBUTTONUP, win32con.WM_MOUSEWHEEL):
             record("page clicked" if message == win32con.WM_LBUTTONUP else "page scrolled")

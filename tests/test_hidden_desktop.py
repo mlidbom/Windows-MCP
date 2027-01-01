@@ -399,6 +399,19 @@ class TestInput:
 
         page.wait_for("page clicked with ctrl")
 
+    def test_snapshot_names_a_window_that_another_process_opened_for_the_program(
+        self, use: Callable, window: RunningWindow, page: RunningWindow
+    ) -> None:
+        assert "Another process" not in use("Snapshot")
+        use("Click", loc=place_of(window, window_program.PAGE), hold="ctrl")
+        opened = page.wait_for("window opened")[1]
+
+        for tool in ("Snapshot", "Screenshot"):
+            shown = use(tool)
+            assert f"'{window_program.PAGE_WINDOW}' (window={opened})" in shown
+
+        assert "Another process" not in use("Snapshot", window=opened)
+
     def test_click_and_scroll_reach_a_page_of_another_process(
         self, use: Callable, window: RunningWindow, page: RunningWindow
     ) -> None:
