@@ -42,6 +42,7 @@ class TestWindow:
 
     def __init__(self) -> None:
         self.menu = self.dialog = self.palette = self.second = self.own_menu = self.grabber = 0
+        self.tabs = 0
         self.slow = False  # F7 changes it.
         self.main = self._create(
             "Main", TITLE, win32con.WS_OVERLAPPEDWINDOW, 0, (150, 150, 520, 460)
@@ -197,6 +198,18 @@ class TestWindow:
         if message == win32con.WM_ACTIVATE and window == self.main:
             if win32api.LOWORD(wparam) == win32con.WA_INACTIVE:
                 self._close_menu("menu closed")
+        if message == win32con.WM_TIMER and wparam == 2:
+            # Like the list of tabs in Visual Studio, which is there as long as Ctrl is held down.
+            ctypes.windll.user32.KillTimer(window, 2)
+            style, place = win32con.WS_POPUP, (300, 300, 200, 100)
+            self.tabs = self._create("Tabs", "", style, 0, place)
+            win32gui.ShowWindow(self.tabs, win32con.SW_SHOW)
+            win32gui.SetFocus(self.tabs)
+            return 0
+        if message == win32con.WM_KEYUP and window == self.tabs and wparam == win32con.VK_CONTROL:
+            win32gui.DestroyWindow(window)
+            record("tab chosen")
+            return 0
         if message == win32con.WM_TIMER:
             ctypes.windll.user32.KillTimer(window, 1)
             win32gui.SetWindowText(self.text, TEXT)
@@ -225,6 +238,8 @@ class TestWindow:
             elif wparam == win32con.VK_F10:
                 self.grabber = self._create("Grabber", "", win32con.WS_POPUP, 0, (0, 0, 9, 9))
                 win32gui.SetCapture(self.main)
+            elif wparam == win32con.VK_TAB and "ctrl" in self._held_keys():
+                ctypes.windll.user32.SetTimer(self.main, 2, 150, None)
             elif wparam == win32con.VK_F7:
                 self.slow = not self.slow
             elif wparam == win32con.VK_F8:

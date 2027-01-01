@@ -42,6 +42,8 @@ _QUEUE_SECONDS = 10.0
 #: How long keys are held down before a click. Visual Studio only makes a link of a name under the
 #: pointer while Ctrl is down, and takes a moment for that.
 _KEYS_SECONDS = 0.3
+#: How long a program gets to show a list of its tabs while Ctrl is down.
+_TAB_LIST_SECONDS = 0.5
 _ERROR_NOT_ENOUGH_QUOTA = 1816
 _WM_MOUSEHWHEEL = 0x020E
 _WHEEL_DELTA = 120
@@ -416,21 +418,46 @@ def _post_key(handle: int, key: int, *, down: bool, extended: bool, alt: bool) -
     _post(handle, message, key, lparam if down else lparam | 0xC0000000)
 
 
+def _list_of_tabs(thread: int, handle: int) -> int:
+    """Return the window that a program opens while Ctrl+Tab is down, or *handle* if it opens none.
+
+    Visual Studio shows a list of its tabs then, and switches to one when the list is told that Ctrl
+    is released.
+    """
+    main = win32gui.GetAncestor(handle, win32con.GA_ROOT)
+    deadline = monotonic() + _TAB_LIST_SECONDS
+    while monotonic() < deadline:
+        focused = _info_of(thread).focus
+        # The main window can have the focus for a moment before the list does.
+        if focused and win32gui.GetAncestor(focused, win32con.GA_ROOT) != main:
+            settle(focused)
+            return focused
+        sleep(0.01)
+    return handle
+
+
 def press(handle: int, key: int, held: Sequence[int] = (), *, extended: bool = False) -> None:
     """Press and release a key, by its virtual key code, while others are held down."""
     keys = (*held, key)
     alt = win32con.VK_MENU in keys and win32con.VK_CONTROL not in keys
+    thread = thread_of(handle)
     settle(handle)  # The state of the keys has to change after what was posted before.
-    with _only_held(handle, held, messages=2 * len(keys)):
+    with _only_held(handle, held, messages=len(keys) + 1):
         for it in keys:
             _post_key(handle, it, down=True, extended=extended and it == key, alt=alt)
         # The program makes the character from the press. If the release came before it, a key that
         # chooses a menu item would close the menu, and its character would go to the text.
         settle(handle, len(keys) + 1)
+        if key == win32con.VK_TAB and win32con.VK_CONTROL in held:
+            handle = _list_of_tabs(thread, handle)
         if not win32gui.IsWindow(handle):
             return  # The key has closed it.
-        for it in reversed(keys):
-            _post_key(handle, it, down=False, extended=extended and it == key, alt=alt)
+        _post_key(handle, key, down=False, extended=extended, alt=alt)
+        settle(handle)
+    # A program that is told of the release of Ctrl can ask whether it is still down.
+    for it in reversed(held):
+        if win32gui.IsWindow(handle):
+            _post_key(handle, it, down=False, extended=False, alt=alt)
 
 
 def write(handle: int, text: str) -> None:

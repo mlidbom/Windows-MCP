@@ -594,6 +594,17 @@ class TestInput:
             ["key released", ord("B")],
         ]
 
+    def test_the_list_that_ctrl_tab_opens_is_told_that_ctrl_is_released(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        use("Click", loc=background_of(window))
+        before = len(window.events())
+
+        use("Shortcut", shortcut="ctrl+tab")
+
+        window.wait_for("tab chosen", after=before)
+        assert active_window_of(window) == window.handle
+
     def test_a_slow_program_sees_the_key_that_is_held_down(
         self, use: Callable, window: RunningWindow
     ) -> None:
