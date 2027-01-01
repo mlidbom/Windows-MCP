@@ -504,11 +504,19 @@ class TestInput:
         assert reason in text
         assert window.events()[before:] == []
 
+    @pytest.mark.parametrize(
+        "prefix",
+        [
+            pytest.param("WindowsForms10.", id="windows-forms"),
+            pytest.param("SunAwt", id="java"),
+            pytest.param("HwndWrapper[", id="wpf"),
+        ],
+    )
     def test_a_program_that_shares_the_clipboard_gets_no_keys_for_it(
-        self, server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
     ) -> None:
-        monkeypatch.setenv(window_program.CLASS_PREFIX_ENV, "WindowsForms10.")
-        window = RunningWindow(tmp_path / "forms.log")
+        monkeypatch.setenv(window_program.CLASS_PREFIX_ENV, prefix)
+        window = RunningWindow(tmp_path / "shares.log")
         try:
             for keys in (
                 *("ctrl+c", "ctrl+x", "ctrl+v", "ctrl+shift+v"),
@@ -521,6 +529,25 @@ class TestInput:
                 assert "shares with the user" in text
             assert [event for event in window.events() if event[0] == "key"] == []
         finally:
+            window.close()
+
+    def test_a_page_in_a_program_that_shares_the_clipboard_gets_the_keys_for_it(
+        self, use: Callable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """It has a clipboard apart from the user, like the editor of a plugin in an IDE."""
+        with monkeypatch.context() as environment:
+            environment.setenv(window_program.CLASS_PREFIX_ENV, "SunAwt")
+            window = RunningWindow(tmp_path / "ide.log")
+        container = on_desktop(lambda: win32gui.GetDlgItem(window.handle, window_program.PAGE))
+        page = RunningWindow(tmp_path / "page.log", str(container))
+        try:
+            use("Click", window=window.handle, loc=place_of(window, window_program.PAGE))
+
+            use("Shortcut", window=window.handle, shortcut="ctrl+c")
+
+            page.wait_for("key", ord("C"))
+        finally:
+            page.close()
             window.close()
 
     def test_copy_and_paste_use_another_clipboard_than_the_user(

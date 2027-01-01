@@ -22,7 +22,7 @@ BUTTON, FIELD, LIST, NOTES, CHOICE, PAGE = 101, 102, 103, 104, 105, 106
 MENU_ITEM, DIALOG_BUTTON = 201, 301
 TITLE = "Hidden desktop test window"
 TEXT, WORKING, LOCKED = "200 rows", "Searching...", "locked"
-#: Set to that of Windows Forms to be taken for such a program.
+#: Set to that of Windows Forms, for example, to be taken for such a program.
 CLASS_PREFIX_ENV = "HIDDEN_DESKTOP_TEST_CLASS_PREFIX"
 CLASS_PREFIX = os.environ.get(CLASS_PREFIX_ENV, "")
 LIST_ROWS = 200
@@ -270,6 +270,12 @@ def show_page(container: int) -> int:
             return 0
         if message == win32con.WM_LBUTTONDOWN and window == tooltip:
             record("tooltip clicked")
+        if message == win32con.WM_LBUTTONDOWN and window != tooltip:
+            win32gui.SetFocus(window)
+            return 0
+        if message == win32con.WM_KEYDOWN:
+            record("key", wparam)
+            return 0
         if message == win32con.WM_MOUSEMOVE and window != tooltip:
             if not win32gui.IsWindowVisible(tooltip):
                 win32gui.ShowWindow(tooltip, win32con.SW_SHOWNOACTIVATE)

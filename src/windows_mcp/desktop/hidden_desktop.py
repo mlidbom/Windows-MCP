@@ -470,13 +470,10 @@ class HiddenDesktop(Desktop):
     def _has_own_clipboard(self) -> bool:
         """Whether the window that gets the keys uses another clipboard than the user.
 
-        That can be a web view, which belongs to a program of its own.
+        That can be one of another process, such as a web view or the editor of a plugin in an IDE.
         """
-        window = self._selected().handle
-        return all(
-            self._in_program.has_own_clipboard(it)
-            for it in {window, posted_input.focused_window(window)}
-        )
+        window = posted_input.focused_window(self._selected().handle)
+        return self._in_program.has_own_clipboard(window)
 
     def _press(self, key: int, held: list[int]) -> None:
         window = self._selected().handle

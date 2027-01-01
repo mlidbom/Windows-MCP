@@ -52,8 +52,9 @@ _MOST_TRIES = 3
 _IGNORED_CLASSES = frozenset(
     {"ConsoleWindowClass", "PseudoConsoleWindow", "IME", "MSCTFIME UI", "Intermediate D3D Window"}
 )
-#: Windows Forms refuses to show any dialog in another window station.
-_NEEDS_OWN_STATION = "WindowsForms10."
+#: The starts of the window classes of programs that stay in their window station. In another one,
+#: Windows Forms refuses to show any dialog, and nothing that Java or WPF draws appears any more.
+_NEED_OWN_STATION = ("WindowsForms10.", "SunAwt", "HwndWrapper[")
 
 # Libraries of its own, so that the argument types do not change those of other modules.
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -188,7 +189,7 @@ class InProgram:
             tries = self._tries.get(process_id, 0)
             if not handles or tries >= _MOST_TRIES:
                 continue
-            if any(_class_of(it).startswith(_NEEDS_OWN_STATION) for it in handles):
+            if any(_class_of(it).startswith(_NEED_OWN_STATION) for it in handles):
                 self._tries[process_id] = _MOST_TRIES
                 continue
             answer = self._answer(handles[0])

@@ -1156,8 +1156,9 @@ someone works at the computer. This is not one of the virtual desktops of Task V
   programs that have a window on the desktop
   ([source](src/windows_mcp/desktop/_in_program.c)). It does not work in 32-bit and ARM64 programs.
 - Programs there get a clipboard of their desktop from the first call on, so copying in them leaves that of the user alone.
-  It lasts as long as the server that the client started, or a program that uses it. Programs made with Windows Forms, and those that the DLL cannot
-  be loaded into, share the clipboard of the user. In them, copy, cut and paste keys are refused.
+  It lasts as long as the server that the client started, or a program that uses it. Programs made with Windows Forms, WPF
+  or Java, and those that the DLL cannot be loaded into, share the clipboard of the user. In them, copy, cut and paste
+  keys are refused.
 - Open a submenu with the right arrow key. One that a click opens can close again at once.
 - The desktop must exist, and whoever starts the program there keeps it open. A server of its own runs on it from the first call
   until ten minutes after the last one.
