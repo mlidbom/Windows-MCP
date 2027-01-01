@@ -455,7 +455,7 @@ def press(handle: int, key: int, held: Sequence[int] = (), *, extended: bool = F
     alt = win32con.VK_MENU in keys and win32con.VK_CONTROL not in keys
     thread = thread_of(handle)
     settle(handle)  # The state of the keys has to change after what was posted before.
-    with _only_held(handle, held, messages=len(keys) + 1):
+    with _only_held(handle, held, messages=1):
         for it in keys:
             _post_key(handle, it, down=True, extended=extended and it == key, alt=alt)
         # The program makes the character from the press. If the release came before it, a key that
@@ -466,7 +466,8 @@ def press(handle: int, key: int, held: Sequence[int] = (), *, extended: bool = F
         if not win32gui.IsWindow(handle):
             return  # The key has closed it.
         _post_key(handle, key, down=False, extended=extended, alt=alt)
-        settle(handle)
+        if held:
+            settle(handle)  # It can be the list of tabs, which the end of this block does not ask.
     # A program that is told of the release of Ctrl can ask whether it is still down.
     for it in reversed(held):
         if win32gui.IsWindow(handle):
