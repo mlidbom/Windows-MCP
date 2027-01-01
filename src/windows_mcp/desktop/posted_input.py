@@ -259,7 +259,8 @@ def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
         control = captured or _control_at(handle, place)
         inside = _inside(control, place)
         if not win32gui.GetClassLong(control, win32con.GCL_STYLE) & win32con.CS_DBLCLKS:
-            second = down  # Windows sends the message for a second click only to those that want it.
+            # Windows sends the message for a second click only to those that want it.
+            second = down
         # Without a pause: a window that asks to be told when the pointer leaves is told so at once,
         # because the real pointer is elsewhere, and may then drop the click. That is so in a program
         # that the DLL could not be loaded into (see in_program.py).
@@ -405,6 +406,11 @@ def press(handle: int, key: int, held: Sequence[int] = (), *, extended: bool = F
     with _only_held(handle, held, messages=2 * len(keys)):
         for it in keys:
             _post_key(handle, it, down=True, extended=extended and it == key, alt=alt)
+        # The program makes the character from the press. If the release came before it, a key that
+        # chooses a menu item would close the menu, and its character would go to the text.
+        settle(handle, len(keys) + 1)
+        if not win32gui.IsWindow(handle):
+            return  # The key has closed it.
         for it in reversed(keys):
             _post_key(handle, it, down=False, extended=extended and it == key, alt=alt)
 

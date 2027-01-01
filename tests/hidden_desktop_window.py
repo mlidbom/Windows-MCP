@@ -234,6 +234,9 @@ class TestWindow:
             elif self.slow:
                 time.sleep(0.2)
             return 0
+        if message in (win32con.WM_CHAR, win32con.WM_KEYUP) and window == self.main:
+            record("character" if message == win32con.WM_CHAR else "key released", wparam)
+            return 0
         if message == win32con.WM_LBUTTONDOWN and win32gui.GetCapture() == self.main:
             win32gui.SetCapture(self.grabber)  # As when a click closes a menu and presses a button.
             return 0

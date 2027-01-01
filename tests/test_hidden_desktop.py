@@ -517,6 +517,22 @@ class TestInput:
 
         window.wait_for("key", key, held, after=before)
 
+    def test_the_character_of_a_key_comes_before_its_release(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        """Otherwise a key that chooses a menu item was also typed into the text."""
+        use("Click", loc=background_of(window))
+        before = len(window.events())
+
+        use("Shortcut", shortcut="b")
+
+        window.wait_for("key released", ord("B"), after=before)
+        assert window.events()[before:] == [
+            ["key", ord("B"), []],
+            ["character", ord("b")],
+            ["key released", ord("B")],
+        ]
+
     def test_a_slow_program_sees_the_key_that_is_held_down(
         self, use: Callable, window: RunningWindow
     ) -> None:
