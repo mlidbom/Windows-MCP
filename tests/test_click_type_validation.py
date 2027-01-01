@@ -49,6 +49,13 @@ def _tools(desktop: FakeDesktop) -> dict[str, Callable]:
     return mcp.tools
 
 
+def test_keys_to_hold_need_a_hidden_desktop() -> None:
+    click = _tools(FakeDesktop())["Click"]  # It has no click() that could be called.
+
+    with pytest.raises(ValueError, match="works on a hidden desktop only"):
+        asyncio.run(click(loc=[1, 1], hold="ctrl"))
+
+
 @pytest.fixture
 def desktop(monkeypatch: pytest.MonkeyPatch) -> Desktop:
     """A Desktop whose every input call fails the test if it is reached."""
