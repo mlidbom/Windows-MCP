@@ -234,6 +234,8 @@ class TestWindow:
             elif self.slow:
                 time.sleep(0.2)
             return 0
+        if message == win32con.WM_NCHITTEST and window == self.main and CLASS_PREFIX == "SunAwt":
+            return win32con.HTCAPTION  # As if its title bar with buttons filled the window.
         if message in (win32con.WM_CHAR, win32con.WM_KEYUP) and window == self.main:
             record("character" if message == win32con.WM_CHAR else "key released", wparam)
             return 0

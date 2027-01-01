@@ -407,7 +407,7 @@ class HiddenDesktop(Desktop):
             self._activate()
         self._uncover(x, y)
         part = posted_input.title_bar_part_at(window, x, y)
-        if part is not None:
+        if part is not None and not self._is_title_bar_of_java(window, part, x, y):
             self._click_title_bar(window, part, button, clicks)
         else:
             posted_input.click(window, x, y, button, clicks)
@@ -418,6 +418,18 @@ class HiddenDesktop(Desktop):
         self._refuse_if_disabled()
         note = self._note_on_other_window()
         return f"{super().type(*arguments, **options)} {note}".strip()
+
+    @staticmethod
+    def _is_title_bar_of_java(window: int, part: int, x: int, y: int) -> bool:
+        """Whether a Java program draws its title bar itself, and may have buttons in it.
+
+        Rider has its main menu there. It says of the buttons too that they are title bar.
+        """
+        if part != win32con.HTCAPTION or not win32gui.GetClassName(window).startswith("SunAwt"):
+            return False
+        left, top = win32gui.ScreenToClient(window, (x, y))
+        _, _, width, height = win32gui.GetClientRect(window)
+        return 0 <= left < width and 0 <= top < height
 
     def _click_title_bar(self, window: int, part: int, button: str, clicks: int) -> None:
         command = _TITLE_BAR_COMMANDS.get(part)

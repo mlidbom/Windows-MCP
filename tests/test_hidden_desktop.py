@@ -442,6 +442,25 @@ class TestInput:
 
         window.wait_for("closing", window_program.TITLE, after=before)
 
+    def test_click_in_a_title_bar_that_a_java_program_draws(
+        self, server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(window_program.CLASS_PREFIX_ENV, "SunAwt")
+        window = RunningWindow(tmp_path / "java.log")
+        try:
+            place = background_of(window)
+            call = {"desktop": DESKTOP, "window": window.handle}
+            assert server.call("Click", **call, loc=place)[0]
+            window.wait_for("background clicked")
+
+            _, top, _, _ = on_desktop(lambda: win32gui.GetWindowRect(window.handle))
+            succeeded, text = server.call("Click", **call, loc=[place[0], top + 12])
+
+            assert not succeeded
+            assert "That is the title bar" in text
+        finally:
+            window.close()
+
     @pytest.mark.parametrize("direction", ["down", "up"])
     def test_scroll(self, use: Callable, window: RunningWindow, direction: str) -> None:
         def first_row() -> int:
