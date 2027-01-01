@@ -45,6 +45,7 @@ _KEYS_SECONDS = 0.3
 #: How long a program gets to show a list of its tabs while Ctrl is down.
 _TAB_LIST_SECONDS = 0.5
 _ERROR_NOT_ENOUGH_QUOTA = 1816
+_IN_MENU = win32con.GUI_INMENUMODE | win32con.GUI_SYSTEMMENUMODE | win32con.GUI_POPUPMENUMODE
 _WM_MOUSEHWHEEL = 0x020E
 _WHEEL_DELTA = 120
 _SMTO_ABORTIFHUNG = 0x0002
@@ -271,7 +272,7 @@ def click(handle: int, x: int, y: int, button: str, clicks: int, keys: Sequence[
     with _as_seen_by(handle, x, y) as place:
         # A window that has captured the mouse gets what is for the others of its thread too, such
         # as the main window of a WPF program while one of its menus is open.
-        captured = _info_of(thread).capture
+        captured = _captured_by(thread)
         control = captured or _control_at(handle, place)
         inside = _inside(control, place)
         if not win32gui.GetClassLong(control, win32con.GCL_STYLE) & win32con.CS_DBLCLKS:
@@ -293,7 +294,7 @@ def click(handle: int, x: int, y: int, button: str, clicks: int, keys: Sequence[
                 if captured:
                     # That can have closed it, and what is under it can have captured the mouse now.
                     settle(handle)
-                    control = _info_of(thread).capture or control
+                    control = _captured_by(thread) or control
                     if not win32gui.IsWindow(control):
                         break
                     inside = _inside(control, place)
@@ -306,8 +307,11 @@ def scroll(handle: int, x: int, y: int, direction: str, times: int) -> None:
     delta = _WHEEL_DELTA if direction in ("up", "right") else -_WHEEL_DELTA
     with _as_seen_by(handle, x, y) as place:
         control = _control_at(handle, place)
+        _point_at(control)
         settle(handle)
-        with _only_held(handle, (), messages=times):
+        with _only_held(handle, (), messages=1 + times):
+            # WPF scrolls only what the pointer has been moved to.
+            _post(control, win32con.WM_MOUSEMOVE, 0, _inside(control, place))
             for _ in range(times):
                 _post(control, message, _pack(0, delta), _pack(*place))
 
@@ -321,6 +325,15 @@ def _info_of(thread: int) -> _GuiThreadInfo:
     info = _GuiThreadInfo(size=ctypes.sizeof(_GuiThreadInfo))
     _user32.GetGUIThreadInfo(thread, ctypes.byref(info))  # It stays empty when this fails.
     return info
+
+
+def _captured_by(thread: int) -> int:
+    """Return the window of a thread that has captured the mouse, or 0.
+
+    The owner of an open menu of Windows itself has done so too, but the menu gets the clicks.
+    """
+    info = _info_of(thread)
+    return 0 if info.flags & _IN_MENU else info.capture or 0
 
 
 @contextmanager

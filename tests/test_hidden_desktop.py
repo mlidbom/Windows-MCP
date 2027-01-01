@@ -342,6 +342,22 @@ class TestInput:
         assert not succeeded
         assert "hold takes ctrl, shift and alt" in text
 
+    def test_a_click_beside_a_menu_of_windows_goes_to_what_is_there(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        use("Click", loc=background_of(window))
+        use("Shortcut", shortcut="f13")
+        before = len(window.events())
+        window.wait_for("menu of Windows opened")
+
+        use("Click", loc=place_of(window, window_program.BUTTON))
+
+        try:
+            window.wait_for("pressed", after=before)
+        finally:
+            use("Shortcut", shortcut="escape")
+        assert "background clicked" not in [event[0] for event in window.events()[before:]]
+
     def test_double_click(self, use: Callable, window: RunningWindow) -> None:
         before = len(window.events())
 

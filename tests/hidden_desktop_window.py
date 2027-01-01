@@ -235,6 +235,12 @@ class TestWindow:
                 self._open_menu_of_its_own()
             elif wparam == win32con.VK_F1:
                 record("pointer", *self._pointer())
+            elif wparam == win32con.VK_F13:
+                menu = win32gui.CreatePopupMenu()
+                win32gui.AppendMenu(menu, win32con.MF_STRING, 1, "Item of Windows")
+                record("menu of Windows opened")
+                win32gui.TrackPopupMenu(menu, 0, 500, 400, 0, self.main, None)
+                win32gui.DestroyMenu(menu)
             elif wparam == win32con.VK_F10:
                 self.grabber = self._create("Grabber", "", win32con.WS_POPUP, 0, (0, 0, 9, 9))
                 win32gui.SetCapture(self.main)
