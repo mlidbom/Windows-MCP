@@ -2037,8 +2037,6 @@ class Desktop:
         now = self._focused_control()
         if control is None:
             control = now
-            if control is None:
-                return "", True
         elif now is not None:
             try:
                 moved = not uia.ControlsAreSame(control, now)
@@ -2054,10 +2052,11 @@ class Desktop:
             return "", True
         value = self._read_value(control)
         if value is None:
-            if clear or self._is_text_field(control):
-                return "", True
+            # A busy app can lose typed text. Java programs, for example, tell UIA nothing
+            # about what is in their windows, so there not even the focused element is known.
             return (
-                f"Could not read the text back: the focused element is {self._describe(control)}.",
+                f"Could not read the text back: the focused element is {self._describe(control)}."
+                " Check the text with Screenshot.",
                 True,
             )
         deadline = perf_counter() + self._LATE_TEXT_SECONDS

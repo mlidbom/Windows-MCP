@@ -191,7 +191,44 @@ def test_append_into_a_non_text_element_says_it_cannot_read_back(
 
     note = desktop.type(loc=(100, 100), text="x")
 
-    assert note == "Could not read the text back: the focused element is PaneControl."
+    assert note == (
+        "Could not read the text back: the focused element is PaneControl."
+        " Check the text with Screenshot."
+    )
+
+
+@pytest.mark.parametrize("clear", [False, True])
+def test_says_it_cannot_read_back_when_the_focused_element_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+    desktop: Desktop,
+    focus: Callable[..., list[str]],
+    clear: bool,
+) -> None:
+    # A Java program such as Rider tells UIA nothing about what is in its window. It lost
+    # text while the computer was busy, and Type only answered "Typed ...".
+    focus(FakeField())
+    monkeypatch.setattr(service.uia, "GetFocusedControl", lambda: None)
+
+    note = desktop.type(loc=(100, 100), text="x", clear=clear)
+
+    assert note.endswith(
+        "Could not read the text back: the focused element is an unknown element."
+        " Check the text with Screenshot."
+    )
+
+
+@pytest.mark.parametrize("clear", [False, True])
+def test_says_it_cannot_read_back_a_text_field_that_does_not_expose_its_text(
+    desktop: Desktop, focus: Callable[..., list[str]], clear: bool
+) -> None:
+    focus(FakeField(name="Search", value_pattern=False))
+
+    note = desktop.type(loc=(100, 100), text="x", clear=clear)
+
+    assert note.endswith(
+        "Could not read the text back: the focused element is EditControl 'Search'."
+        " Check the text with Screenshot."
+    )
 
 
 def test_clear_uses_ctrl_home_and_ctrl_shift_end_in_a_document(
