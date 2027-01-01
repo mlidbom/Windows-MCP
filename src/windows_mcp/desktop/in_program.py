@@ -1,16 +1,19 @@
 """Load _in_program.dll into the programs on a hidden desktop.
 
-Two things there can only be changed from inside a program:
+Three things there can only be changed from inside a program:
 
 - Windows tells a program at once that the pointer has left its window, because the real one is on
   the desktop that is shown. So nothing appears that needs the pointer to stay, such as a tooltip.
+- Windows does not say where the pointer is, or that a mouse button is down. Java and WPF ask for
+  that at every click: Java then clicks somewhere else, and WPF mostly ignores the click.
 - The program uses the clipboard of the user.
 
-The DLL drops the message about the pointer, and moves the process to another window station, which
-has a clipboard of its own (see window_station.py). Its windows stay where they are.
+The DLL drops the message about the pointer, answers for Windows with the last place of the pointer
+that was posted, and moves the process to another window station, which has a clipboard of its own
+(see window_station.py). Its windows stay where they are.
 
 This runs in the server of a hidden desktop only, and reaches only programs with a window there. A
-program that the DLL cannot be loaded into still works, but without both.
+program that the DLL cannot be loaded into still works, but without all that.
 """
 
 import ctypes

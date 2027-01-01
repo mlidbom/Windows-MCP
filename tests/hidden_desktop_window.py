@@ -40,7 +40,7 @@ class TestWindow:
     __test__ = False
 
     def __init__(self) -> None:
-        self.menu = self.dialog = self.palette = self.second = self.own_menu = 0
+        self.menu = self.dialog = self.palette = self.second = self.own_menu = self.grabber = 0
         self.slow = False  # F7 changes it.
         self.main = self._create(
             "Main", TITLE, win32con.WS_OVERLAPPEDWINDOW, 0, (150, 150, 520, 460)
@@ -219,6 +219,11 @@ class TestWindow:
                 ctypes.windll.user32.SetTimer(self.main, 1, 700, None)
             elif wparam == win32con.VK_F9:
                 self._open_menu_of_its_own()
+            elif wparam == win32con.VK_F1:
+                record("pointer", *self._pointer())
+            elif wparam == win32con.VK_F10:
+                self.grabber = self._create("Grabber", "", win32con.WS_POPUP, 0, (0, 0, 9, 9))
+                win32gui.SetCapture(self.main)
             elif wparam == win32con.VK_F7:
                 self.slow = not self.slow
             elif wparam == win32con.VK_F8:
@@ -229,7 +234,15 @@ class TestWindow:
             elif self.slow:
                 time.sleep(0.2)
             return 0
+        if message == win32con.WM_LBUTTONDOWN and win32gui.GetCapture() == self.main:
+            win32gui.SetCapture(self.grabber)  # As when a click closes a menu and presses a button.
+            return 0
+        if message == win32con.WM_LBUTTONUP and window == self.grabber:
+            win32gui.ReleaseCapture()
+            record("released")
+            return 0
         if message == win32con.WM_LBUTTONDOWN and window == self.main:
+            record("pointer", *self._pointer())
             win32gui.SetFocus(self.main)
             active = self.main == win32gui.GetActiveWindow()
             record("background clicked", active, self._held_keys())
@@ -245,6 +258,17 @@ class TestWindow:
     def _held_keys() -> list[str]:
         keys = (("ctrl", win32con.VK_CONTROL), ("shift", win32con.VK_SHIFT))
         return [name for name, key in keys if win32api.GetKeyState(key) < 0]
+
+    @staticmethod
+    def _pointer() -> tuple:
+        """Where the pointer is as Windows says it, twice, and whether the left button is down."""
+        try:
+            place = win32gui.GetCursorPos()
+        except win32gui.error:
+            place = None
+        at_message = ctypes.windll.user32.GetMessagePos()
+        at_message = win32api.LOWORD(at_message), win32api.HIWORD(at_message)
+        return place, at_message, win32api.GetKeyState(win32con.VK_LBUTTON) < 0
 
     @staticmethod
     def _point(lparam: int) -> tuple[int, int]:

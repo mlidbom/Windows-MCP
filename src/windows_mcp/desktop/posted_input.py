@@ -173,7 +173,8 @@ def _as_seen_by(handle: int, x: int, y: int) -> Iterator[tuple[int, int]]:
     """Give a place on the screen as the program of a window sees it, for calls that take it.
 
     Windows enlarges programs that do not support the scaling of their display. Such a program
-    counts in its own, smaller pixels, and Windows does not convert those in posted messages.
+    counts in its own, smaller pixels. Meanwhile this thread does too: otherwise, Windows would
+    convert the place in a posted message once more.
     """
     point = wintypes.POINT(x, y)
     _user32.PhysicalToLogicalPointForPerMonitorDPI(handle, ctypes.byref(point))
@@ -243,24 +244,39 @@ def leave() -> bool:
     return True
 
 
+def _inside(control: int, place: tuple[int, int]) -> int:
+    return _pack(*win32gui.ScreenToClient(control, place))
+
+
 def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
     """Click what a top-level window has at a screen position. No clicks only moves there."""
     down, up, second, held = _BUTTONS[button]
+    thread = thread_of(handle)
     with _as_seen_by(handle, x, y) as place:
-        control = _control_at(handle, place)
-        inside = _pack(*win32gui.ScreenToClient(control, place))
-    if not win32gui.GetClassLong(control, win32con.GCL_STYLE) & win32con.CS_DBLCLKS:
-        second = down  # Windows sends the message for a second click only to those that want it.
-    # Without a pause: a window that asks to be told when the pointer leaves is told so at once,
-    # because the real pointer is elsewhere, and may then drop the click. That is so in a program
-    # that the DLL could not be loaded into (see in_program.py).
-    _point_at(control)
-    settle(handle)  # The state of the keys has to change after what was posted before.
-    with _only_held(handle, (), messages=1 + 2 * clicks):
-        _post(control, win32con.WM_MOUSEMOVE, 0, inside)
-        for index in range(clicks):
-            _post(control, second if index % 2 else down, held, inside)
-            _post(control, up, 0, inside)
+        # A window that has captured the mouse gets what is for the others of its thread too, such
+        # as the main window of a WPF program while one of its menus is open.
+        captured = _info_of(thread).capture
+        control = captured or _control_at(handle, place)
+        inside = _inside(control, place)
+        if not win32gui.GetClassLong(control, win32con.GCL_STYLE) & win32con.CS_DBLCLKS:
+            second = down  # Windows sends the message for a second click only to those that want it.
+        # Without a pause: a window that asks to be told when the pointer leaves is told so at once,
+        # because the real pointer is elsewhere, and may then drop the click. That is so in a program
+        # that the DLL could not be loaded into (see in_program.py).
+        _point_at(control)
+        settle(handle)  # The state of the keys has to change after what was posted before.
+        with _only_held(handle, (), messages=1 + 2 * clicks):
+            _post(control, win32con.WM_MOUSEMOVE, 0, inside)
+            for index in range(clicks):
+                _post(control, second if index % 2 else down, held, inside)
+                if captured:
+                    # That can have closed it, and what is under it can have captured the mouse now.
+                    settle(handle)
+                    control = _info_of(thread).capture or control
+                    if not win32gui.IsWindow(control):
+                        break
+                    inside = _inside(control, place)
+                _post(control, up, 0, inside)
 
 
 def scroll(handle: int, x: int, y: int, direction: str, times: int) -> None:
@@ -269,10 +285,10 @@ def scroll(handle: int, x: int, y: int, direction: str, times: int) -> None:
     delta = _WHEEL_DELTA if direction in ("up", "right") else -_WHEEL_DELTA
     with _as_seen_by(handle, x, y) as place:
         control = _control_at(handle, place)
-    settle(handle)
-    with _only_held(handle, (), messages=times):
-        for _ in range(times):
-            _post(control, message, _pack(0, delta), _pack(*place))
+        settle(handle)
+        with _only_held(handle, (), messages=times):
+            for _ in range(times):
+                _post(control, message, _pack(0, delta), _pack(*place))
 
 
 def thread_of(handle: int) -> int:

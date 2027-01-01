@@ -5,6 +5,7 @@ Nothing appears on the screen, and the mouse and keyboard of the user are not to
 
 import asyncio
 import ctypes
+import ctypes.wintypes
 import json
 import os
 import re
@@ -213,6 +214,14 @@ def background_of(window: RunningWindow) -> list[int]:
     return [x + 150, y]
 
 
+def as_seen_by(window: RunningWindow, place: list[int]) -> list[int]:
+    """A place on the screen in the pixels that the program counts in."""
+    point = ctypes.wintypes.POINT(*place)
+    convert = ctypes.windll.user32.PhysicalToLogicalPointForPerMonitorDPI
+    on_desktop(lambda: convert(ctypes.c_void_p(window.handle), ctypes.byref(point)))
+    return [point.x, point.y]
+
+
 def on_desktop(work: Callable[[], T]) -> T:
     """Do something on a thread of the hidden desktop, where its windows can be reached."""
     answers: list[T] = []
@@ -276,6 +285,40 @@ class TestInput:
         use("Click", loc=background_of(window))
 
         window.wait_for("background clicked", True, after=before)
+
+    def test_a_program_that_asks_windows_for_the_mouse_gets_that_of_the_click(
+        self, tmp_path: Path, desktop: str
+    ) -> None:
+        """Java and WPF do. The program goes on when the server has ended."""
+        window = RunningWindow(tmp_path / "asks.log")
+        try:
+            server = Server()
+            try:
+                place = background_of(window)
+                assert server.call("Click", desktop=DESKTOP, window=window.handle, loc=place)[0]
+                seen = as_seen_by(window, place)
+                window.wait_for("pointer", seen, seen, True)
+            finally:
+                server.close()
+            before = len(window.events())
+            on_desktop(
+                lambda: win32gui.PostMessage(window.handle, win32con.WM_KEYDOWN, win32con.VK_F1, 0)
+            )
+            window.wait_for("pointer", seen, seen, False, after=before)
+        finally:
+            window.close()
+
+    def test_a_click_goes_to_the_window_that_has_captured_the_mouse(
+        self, use: Callable, window: RunningWindow
+    ) -> None:
+        use("Click", loc=background_of(window))
+        use("Shortcut", shortcut="f10")
+        before = len(window.events())
+
+        use("Click", loc=place_of(window, window_program.BUTTON))
+
+        window.wait_for("released", after=before)
+        assert ["pressed"] not in window.events()[before:]
 
     def test_double_click(self, use: Callable, window: RunningWindow) -> None:
         before = len(window.events())

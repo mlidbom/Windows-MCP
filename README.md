@@ -1146,7 +1146,7 @@ someone works at the computer. This is not one of the virtual desktops of Task V
 - Nothing appears on the screen, and the mouse, keyboard, focus and clipboard of the user are left alone. The
   tools do not wait for control of the desktop, see [Desktop control](#desktop-control).
 - Clicks and keys are posted to the window as messages, because Windows gives real input only to the desktop that is
-  shown. Programs that ask for the real mouse or keyboard, such as those made with WPF, do not notice them.
+  shown. Programs that ask for the real mouse or keyboard do not notice them.
 - `Snapshot` also lists the plain texts of the window, for example those in the cells of a table, and disabled
   controls, marked with `[disabled]`, but not what is scrolled
   out of sight or lies behind an open menu or a dialog. That makes it possible to check what a program shows without a
@@ -1154,7 +1154,8 @@ someone works at the computer. This is not one of the virtual desktops of Task V
 - To see a tooltip, or anything else that appears only under the pointer, use `Click` with `clicks=0`. The pointer stays
   there until the next click, also for the next `Snapshot`. For that, a small DLL of Windows-MCP is loaded into the
   programs that have a window on the desktop
-  ([source](src/windows_mcp/desktop/_in_program.c)). It does not work in 32-bit and ARM64 programs.
+  ([source](src/windows_mcp/desktop/_in_program.c)). It does not work in 32-bit and ARM64 programs. Programs made with
+  WPF or Java need it for every click: it tells them where the pointer is, which Windows does not say there.
 - Programs there get a clipboard of their desktop from the first call on, so copying in them leaves that of the user alone.
   It lasts as long as the server that the client started, or a program that uses it. Programs made with Windows Forms, WPF
   or Java, and those that the DLL cannot be loaded into, share the clipboard of the user. In them, copy, cut and paste
