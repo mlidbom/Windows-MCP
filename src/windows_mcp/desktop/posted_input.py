@@ -38,6 +38,9 @@ _ANSWER_TIMEOUT_MS = 3000
 _SETTLE_SECONDS = 0.05
 #: How long to wait for room in the queue of a program, which holds 10,000 messages.
 _QUEUE_SECONDS = 10.0
+#: How long keys are held down before a click. Visual Studio only makes a link of a name under the
+#: pointer while Ctrl is down, and takes a moment for that.
+_KEYS_SECONDS = 0.3
 _ERROR_NOT_ENOUGH_QUOTA = 1816
 _WM_MOUSEHWHEEL = 0x020E
 _WHEEL_DELTA = 120
@@ -279,6 +282,8 @@ def click(handle: int, x: int, y: int, button: str, clicks: int, keys: Sequence[
         settle(handle)  # The state of the keys has to change after what was posted before.
         with _only_held(handle, keys, messages=1 + 2 * clicks):
             _post(control, win32con.WM_MOUSEMOVE, flags, inside)
+            if keys:
+                sleep(_KEYS_SECONDS)
             for index in range(clicks):
                 _post(control, second if index % 2 else down, held | flags, inside)
                 if captured:
