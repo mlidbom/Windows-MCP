@@ -58,6 +58,14 @@ def _uses_clipboard(key: int, held: list[int]) -> bool:
     return _SHIFT in held and key in (win32con.VK_INSERT, win32con.VK_DELETE)
 
 
+def _keys_to_hold(names: str) -> list[int]:
+    """The keys that a click holds down, such as "ctrl+shift"."""
+    keys = [_MODIFIER_VKS.get(name.strip().lower()) for name in names.split("+")]
+    if not {_CTRL, _SHIFT, _ALT}.issuperset(keys):
+        raise ValueError(f"hold takes ctrl, shift and alt, joined with +, and not {names!r}.")
+    return keys
+
+
 def _is_for_windows(key: int, held: list[int]) -> bool:
     """Whether Windows handles a shortcut before any program gets it."""
     if win32con.VK_LWIN in (key, *held) or key == win32con.VK_SNAPSHOT:
@@ -396,8 +404,15 @@ class HiddenDesktop(Desktop):
             sleep(_TOOLTIP_SECONDS)
             self._menus = window_capture.open_menus_of(self._selected(), self._list_windows())
 
-    def click(self, loc: tuple[int, int] | list[int], button: str = "left", clicks: int = 1) -> str:
+    def click(
+        self,
+        loc: tuple[int, int] | list[int],
+        button: str = "left",
+        clicks: int = 1,
+        hold: str = "",
+    ) -> str:
         x, y = loc
+        held = _keys_to_hold(hold) if hold else []
         if clicks:
             self._refuse_if_disabled()
         note = self._note_on_other_window()  # The click can close it, so read its title now.
@@ -410,7 +425,7 @@ class HiddenDesktop(Desktop):
         if part is not None and not self._is_title_bar_of_java(window, part, x, y):
             self._click_title_bar(window, part, button, clicks)
         else:
-            posted_input.click(window, x, y, button, clicks)
+            posted_input.click(window, x, y, button, clicks, held)
         self._keep_one_active()
         return note
 

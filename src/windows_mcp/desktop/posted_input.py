@@ -63,6 +63,11 @@ _HOLDABLE_KEYS = (
     win32con.VK_RBUTTON,
     win32con.VK_MBUTTON,
 )
+#: The flags for keys in a mouse message. There is none for Alt.
+_KEY_FLAGS = {
+    win32con.VK_SHIFT: win32con.MK_SHIFT,
+    win32con.VK_CONTROL: win32con.MK_CONTROL,
+}
 #: Button: message when it goes down, when it goes up, for the second click, and its flag.
 _BUTTONS = {
     "left": (
@@ -248,9 +253,13 @@ def _inside(control: int, place: tuple[int, int]) -> int:
     return _pack(*win32gui.ScreenToClient(control, place))
 
 
-def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
-    """Click what a top-level window has at a screen position. No clicks only moves there."""
+def click(handle: int, x: int, y: int, button: str, clicks: int, keys: Sequence[int] = ()) -> None:
+    """Click what a top-level window has at a screen position. No clicks only moves there.
+
+    The modifier *keys* are held down meanwhile.
+    """
     down, up, second, held = _BUTTONS[button]
+    flags = sum(_KEY_FLAGS.get(key, 0) for key in keys)
     thread = thread_of(handle)
     with _as_seen_by(handle, x, y) as place:
         # A window that has captured the mouse gets what is for the others of its thread too, such
@@ -265,11 +274,13 @@ def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
         # because the real pointer is elsewhere, and may then drop the click. That is so in a program
         # that the DLL could not be loaded into (see in_program.py).
         _point_at(control)
+        if thread_of(control) != thread:
+            handle = control  # It is that program which has to see the keys.
         settle(handle)  # The state of the keys has to change after what was posted before.
-        with _only_held(handle, (), messages=1 + 2 * clicks):
-            _post(control, win32con.WM_MOUSEMOVE, 0, inside)
+        with _only_held(handle, keys, messages=1 + 2 * clicks):
+            _post(control, win32con.WM_MOUSEMOVE, flags, inside)
             for index in range(clicks):
-                _post(control, second if index % 2 else down, held, inside)
+                _post(control, second if index % 2 else down, held | flags, inside)
                 if captured:
                     # That can have closed it, and what is under it can have captured the mouse now.
                     settle(handle)
@@ -277,7 +288,7 @@ def click(handle: int, x: int, y: int, button: str, clicks: int) -> None:
                     if not win32gui.IsWindow(control):
                         break
                     inside = _inside(control, place)
-                _post(control, up, 0, inside)
+                _post(control, up, flags, inside)
 
 
 def scroll(handle: int, x: int, y: int, direction: str, times: int) -> None:

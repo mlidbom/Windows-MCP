@@ -1156,6 +1156,8 @@ someone works at the computer. This is not one of the virtual desktops of Task V
   programs that have a window on the desktop
   ([source](src/windows_mcp/desktop/_in_program.c)). It does not work in 32-bit and ARM64 programs. Programs made with
   WPF or Java need it for every click: it tells them where the pointer is, which Windows does not say there.
+- To hold Ctrl, Shift or Alt during a click, for example to select several items of a list, use `Click` with `hold`, such
+  as `hold="ctrl"` or `hold="ctrl+shift"`.
 - Programs there get a clipboard of their desktop from the first call on, so copying in them leaves that of the user alone.
   It lasts as long as the server that the client started, or a program that uses it. Programs made with Windows Forms, WPF
   or Java, and those that the DLL cannot be loaded into, share the clipboard of the user. In them, copy, cut and paste

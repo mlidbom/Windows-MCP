@@ -320,6 +320,28 @@ class TestInput:
         window.wait_for("released", after=before)
         assert ["pressed"] not in window.events()[before:]
 
+    @pytest.mark.parametrize(
+        ("hold", "held"), [("ctrl", ["ctrl"]), ("Ctrl+Shift", ["ctrl", "shift"]), (None, [])]
+    )
+    def test_click_with_keys_held_down(
+        self, use: Callable, window: RunningWindow, hold: str | None, held: list[str]
+    ) -> None:
+        before = len(window.events())
+
+        use("Click", loc=background_of(window), hold=hold)
+        window.wait_for("background clicked", True, held, after=before)
+
+        use("Shortcut", shortcut="f6")
+        window.wait_for("key", win32con.VK_F6, [], after=before)
+
+    def test_click_holds_only_modifier_keys(self, server: Server, window: RunningWindow) -> None:
+        call = {"loc": background_of(window), "hold": "ctrl+a"}
+
+        succeeded, text = server.call("Click", desktop=DESKTOP, window=window.handle, **call)
+
+        assert not succeeded
+        assert "hold takes ctrl, shift and alt" in text
+
     def test_double_click(self, use: Callable, window: RunningWindow) -> None:
         before = len(window.events())
 
@@ -369,6 +391,13 @@ class TestInput:
         page = RunningWindow(tmp_path / "page.log", str(container))
         yield page
         page.close()
+
+    def test_a_page_of_another_process_sees_the_key_that_is_held_down(
+        self, use: Callable, window: RunningWindow, page: RunningWindow
+    ) -> None:
+        use("Click", loc=place_of(window, window_program.PAGE), hold="ctrl")
+
+        page.wait_for("page clicked with ctrl")
 
     def test_click_and_scroll_reach_a_page_of_another_process(
         self, use: Callable, window: RunningWindow, page: RunningWindow

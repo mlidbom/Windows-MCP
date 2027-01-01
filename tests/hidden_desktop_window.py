@@ -294,6 +294,9 @@ def show_page(container: int) -> int:
     tooltip = 0
 
     def handle(window: int, message: int, wparam: int, lparam: int) -> int:
+        if message == win32con.WM_LBUTTONUP and win32api.GetKeyState(win32con.VK_CONTROL) < 0:
+            record("page clicked with ctrl")
+            return 0
         if message in (win32con.WM_LBUTTONUP, win32con.WM_MOUSEWHEEL):
             record("page clicked" if message == win32con.WM_LBUTTONUP else "page scrolled")
             return 0

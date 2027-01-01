@@ -343,7 +343,7 @@ def register(
     @mcp.tool(
         name="Click",
         description=(
-            'Mouse click at coordinates [x, y] or a UI element label. button is left, right or middle; clicks is 0 for hover only, 1 to select or focus, 2 to open or activate. Provide either loc or label. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user. There, clicks=0 leaves the pointer on the place until the next click, so that Snapshot shows a tooltip.'
+            'Mouse click at coordinates [x, y] or a UI element label. button is left, right or middle; clicks is 0 for hover only, 1 to select or focus, 2 to open or activate. Provide either loc or label. With desktop (the name of a hidden desktop of Windows) and window (a process ID, handle, process name or title) it acts on that window there, without the mouse, keyboard and focus of the user. There, clicks=0 leaves the pointer on the place until the next click, so that Snapshot shows a tooltip. hold, such as ctrl or ctrl+shift, holds keys during a click there, for example to open a link or to select several items.'
         ),
         annotations=ToolAnnotations(
             title="Click",
@@ -359,6 +359,7 @@ def register(
         label: int | None = None,
         button: Literal["left", "right", "middle"] = "left",
         clicks: int = 1,
+        hold: str | None = None,
         window: int | str | None = None,
         desktop: str | None = None,
         ctx: Context = None,
@@ -366,6 +367,8 @@ def register(
         desktop = get_desktop()
         if window not in (None, ""):
             desktop.select_window(window)
+        elif hold:
+            raise ValueError("hold needs desktop and window: it works on a hidden desktop only.")
         loc = _as_loc(loc)
         if loc is None and label is None:
             raise ValueError("Either loc or label must be provided.")
@@ -378,7 +381,8 @@ def register(
         if len(loc) != 2:
             raise ValueError("Location must be a list of exactly 2 integers [x, y]")
         x, y = loc[0], loc[1]
-        warning = desktop.click(loc=loc, button=button, clicks=clicks)
+        held = {"hold": hold} if hold else {}
+        warning = desktop.click(loc=loc, button=button, clicks=clicks, **held)
         if clicks == 0 and window not in (None, ""):
             return f"The pointer is at ({x},{y}) now. {warning}".strip()
         num_clicks = {0: "Hover", 1: "Single", 2: "Double", 3: "Triple"}
